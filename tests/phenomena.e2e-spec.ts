@@ -14,7 +14,7 @@ type Characteristic = Schemas["Characteristic"];
 
 const victims: Characteristic = { type: "number", key: "victims", label: "Victims", required: true, retired: false, integer: true, minimum: 0 };
 const severity: Characteristic = {
-  type: "category",
+  type: "choice",
   key: "severity",
   label: "Severity",
   required: true,
@@ -257,7 +257,7 @@ describe("phenomena", () => {
 
       const lessOptions = { ...severity, options: severity.options.slice(1) } as Characteristic;
       const dropped = await update(published, definition({ characteristics: [victims, lessOptions, weapon] })).expect(400);
-      expect(dropped.body).toMatchObject({ code: "category_option_removed" });
+      expect(dropped.body).toMatchObject({ code: "choice_option_removed" });
 
       const retired = await update(published, definition({ characteristics: [victims, severity, { ...weapon, retired: true }] })).expect(200);
       expect((retired.body as Phenomenon).characteristics[2]).toMatchObject({ key: "weapon", retired: true });

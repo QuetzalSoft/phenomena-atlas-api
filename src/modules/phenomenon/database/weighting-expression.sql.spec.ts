@@ -17,7 +17,7 @@ const db = new Kysely<unknown>({
 const victims: Characteristic = { type: "number", key: "victims", label: "Victims", required: true, retired: false, integer: true, minimum: 0 };
 const weapon: Characteristic = { type: "boolean", key: "weapon", label: "Weapon involved", required: false, retired: false };
 const severity: Characteristic = {
-  type: "category",
+  type: "choice",
   key: "severity",
   label: "Severity",
   required: true,
@@ -73,7 +73,7 @@ describe("the weighting function in SQL", () => {
     expect(sql).not.toContain("ELSE");
   });
 
-  it("turns a category into the current weight of every option, retired ones included", () => {
+  it("turns a choice into the current weight of every option, retired ones included", () => {
     const { sql, parameters } = compile(of("max", "severity"));
     expect(sql).toBe(
       `max(CASE ${firstValue} WHEN $2::text THEN $3::double precision WHEN $4::text THEN $5::double precision WHEN $6::text THEN $7::double precision END)`,

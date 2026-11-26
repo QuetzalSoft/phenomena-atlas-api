@@ -1,10 +1,10 @@
 import { err, ok, type Result } from "neverthrow";
 import {
-  CategoryOptionRemovedError,
-  CategoryWithoutOptionsError,
+  ChoiceOptionRemovedError,
+  ChoiceWithoutOptionsError,
   CharacteristicRemovedError,
   CharacteristicTypeChangedError,
-  DuplicateCategoryOptionKeyError,
+  DuplicateChoiceOptionKeyError,
   DuplicateCharacteristicKeyError,
   InvalidNumberRangeError,
   type PhenomenonDefinitionError,
@@ -30,16 +30,16 @@ export interface BooleanCharacteristic extends CharacteristicFields {
   type: "boolean";
 }
 
-export interface CategoryOption {
+export interface ChoiceOption {
   key: string;
   label: string;
   weight: number;
   retired: boolean;
 }
 
-export interface CategoryCharacteristic extends CharacteristicFields {
-  type: "category";
-  options: CategoryOption[];
+export interface ChoiceCharacteristic extends CharacteristicFields {
+  type: "choice";
+  options: ChoiceOption[];
 }
 
 export interface TextCharacteristic extends CharacteristicFields {
@@ -55,7 +55,7 @@ export interface DateCharacteristic extends CharacteristicFields {
 export type Characteristic =
   | NumberCharacteristic
   | BooleanCharacteristic
-  | CategoryCharacteristic
+  | ChoiceCharacteristic
   | TextCharacteristic
   | DateCharacteristic;
 
@@ -63,7 +63,7 @@ export type CharacteristicType = Characteristic["type"];
 
 /** The types whose values the weighting function can aggregate. */
 export function isAggregable(type: CharacteristicType): boolean {
-  return type === "number" || type === "boolean" || type === "category";
+  return type === "number" || type === "boolean" || type === "choice";
 }
 
 /**
@@ -99,11 +99,11 @@ export function checkCharacteristics(
     if (after.type !== before.type) {
       return err(new CharacteristicTypeChangedError(`${path}/type`, before.key));
     }
-    if (before.type === "category" && after.type === "category") {
+    if (before.type === "choice" && after.type === "choice") {
       const kept = new Set(after.options.map((option) => option.key));
       const removed = before.options.find((option) => !kept.has(option.key));
       if (removed) {
-        return err(new CategoryOptionRemovedError(`${path}/options`, removed.key));
+        return err(new ChoiceOptionRemovedError(`${path}/options`, removed.key));
       }
     }
   }
@@ -121,16 +121,16 @@ function checkOwnRules(characteristic: Characteristic, path: string): Result<voi
         return err(new InvalidNumberRangeError(path, characteristic.key));
       }
       return ok(undefined);
-    case "category": {
+    case "choice": {
       const seen = new Set<string>();
       for (const [index, option] of characteristic.options.entries()) {
         if (seen.has(option.key)) {
-          return err(new DuplicateCategoryOptionKeyError(`${path}/options/${index}/key`, option.key));
+          return err(new DuplicateChoiceOptionKeyError(`${path}/options/${index}/key`, option.key));
         }
         seen.add(option.key);
       }
       if (characteristic.options.every((option) => option.retired)) {
-        return err(new CategoryWithoutOptionsError(`${path}/options`, characteristic.key));
+        return err(new ChoiceWithoutOptionsError(`${path}/options`, characteristic.key));
       }
       return ok(undefined);
     }

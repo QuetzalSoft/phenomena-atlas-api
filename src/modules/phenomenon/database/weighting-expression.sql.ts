@@ -46,9 +46,9 @@ export function weightingSql(
       case "boolean":
         // No ELSE: a report without a value must count as no value, not as no.
         return sql`CASE ${raw}::boolean WHEN true THEN 1.0::double precision WHEN false THEN 0.0::double precision END`;
-      case "category": {
+      case "choice": {
         if (characteristic.options.length === 0) {
-          throw new Error(`The category "${key}" has no options.`);
+          throw new Error(`The choice characteristic "${key}" has no options.`);
         }
         // Every option, retired ones included, at its current weight. No ELSE: no value, or an
         // unknown option, is NULL.

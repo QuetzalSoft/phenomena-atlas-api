@@ -40,9 +40,9 @@ function characteristicFrom(input: Schemas["Characteristic"]): Characteristic {
       };
     case "boolean":
       return { type: "boolean", ...fields };
-    case "category":
+    case "choice":
       return {
-        type: "category",
+        type: "choice",
         ...fields,
         options: input.options.map((option) => ({
           key: option.key,
