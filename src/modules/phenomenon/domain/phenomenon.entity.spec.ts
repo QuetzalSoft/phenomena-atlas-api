@@ -34,8 +34,8 @@ const definition = (overrides: Partial<PhenomenonDefinition> = {}): PhenomenonDe
 });
 
 // Not the default, so that keeping it and resetting it to 60 cannot be confused.
-const saved = (status: PhenomenonStatus = "draft", overrides: Partial<PhenomenonDefinition> = {}) =>
-  Phenomenon.restore({ id: 1, status, revision: 3, refreshIntervalMinutes: 120, ...definition(overrides) });
+const saved = (status: PhenomenonStatus = "draft", overrides: Partial<PhenomenonDefinition> = {}, categoryId: number | null = 7) =>
+  Phenomenon.restore({ id: 1, status, revision: 3, refreshIntervalMinutes: 120, categoryId, ...definition(overrides) });
 
 const codeOf = (result: { isErr(): boolean; _unsafeUnwrapErr(): { code: string } }) => (result.isErr() ? result._unsafeUnwrapErr().code : "ok");
 const errorOf = <E>(result: { _unsafeUnwrapErr(): E }) => result._unsafeUnwrapErr();
@@ -208,5 +208,47 @@ describe("the status of a phenomenon", () => {
     expect(codeOf(saved("draft").checkDeletable())).toBe("ok");
     expect(codeOf(saved("published").checkDeletable())).toBe("phenomenon_not_draft");
     expect(codeOf(saved("archived").checkDeletable())).toBe("phenomenon_not_draft");
+  });
+});
+
+describe("the category of a phenomenon", () => {
+  it("may be missing on a new draft, or given", () => {
+    expect(Phenomenon.checkNew(definition())._unsafeUnwrap()).toMatchObject({ categoryId: null });
+    expect(Phenomenon.checkNew(definition(), 4)._unsafeUnwrap()).toMatchObject({ categoryId: 4 });
+  });
+
+  it("is kept when a change leaves it out, replaced when given and cleared with null on a draft", () => {
+    const kept = saved("published");
+    expect(codeOf(kept.redefine(definition(), 3))).toBe("ok");
+    expect(kept.toProps().categoryId).toBe(7);
+
+    const moved = saved("published");
+    expect(codeOf(moved.redefine(definition(), 3, undefined, 9))).toBe("ok");
+    expect(moved.toProps().categoryId).toBe(9);
+
+    const cleared = saved("draft");
+    expect(codeOf(cleared.redefine(definition(), 3, undefined, null))).toBe("ok");
+    expect(cleared.toProps().categoryId).toBeNull();
+  });
+
+  it("cannot be cleared on a published or archived phenomenon", () => {
+    for (const status of ["published", "archived"] as const) {
+      expect(errorOf(saved(status).redefine(definition(), 3, undefined, null))).toMatchObject({
+        code: "phenomenon_without_category",
+        details: { path: "/categoryId" },
+      });
+    }
+  });
+
+  it("must be given before a phenomenon saved without one is saved again, unless it is a draft", () => {
+    expect(codeOf(saved("published", {}, null).redefine(definition(), 3))).toBe("phenomenon_without_category");
+    expect(codeOf(saved("published", {}, null).redefine(definition(), 3, undefined, 2))).toBe("ok");
+    expect(codeOf(saved("draft", {}, null).redefine(definition(), 3))).toBe("ok");
+  });
+
+  it("is needed to publish, not to archive", () => {
+    expect(codeOf(saved("draft", {}, null).changeStatus("published", 3))).toBe("phenomenon_without_category");
+    expect(codeOf(saved("archived", {}, null).changeStatus("published", 3))).toBe("phenomenon_without_category");
+    expect(codeOf(saved("published", {}, null).changeStatus("archived", 3))).toBe("ok");
   });
 });

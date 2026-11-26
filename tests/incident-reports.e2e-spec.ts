@@ -6,6 +6,7 @@ import type { Schemas } from "../src/libs/api/contract.js";
 import { createDatabase } from "../src/libs/db/database.js";
 import { signInAs } from "./support/accounts.js";
 import { startTestApp } from "./support/app.js";
+import { createCategory } from "./support/categories.js";
 import { createIsolatedDatabase } from "./support/database.js";
 
 // Reports need a region partition, and the shared database's partition belongs to
@@ -33,8 +34,12 @@ const severity: Schemas["Characteristic"] = {
 const weapon: Schemas["Characteristic"] = { type: "boolean", key: "weapon", label: "Weapon involved", required: false, retired: false };
 const witness: Schemas["Characteristic"] = { type: "text", key: "witness", label: "Old question", required: false, retired: true, maxLength: 100 };
 
+// Set once the app is up: publishing needs a category.
+let categoryId: number;
+
 const definition = (name: string): Schemas["PhenomenonDefinition"] => ({
   name,
+  categoryId,
   description: `${name}, for the incident report tests.`,
   characteristics: [victims, severity, weapon, witness],
   weightingFunction: { kind: "aggregate", function: "count" },
@@ -98,6 +103,7 @@ describe("incident reports", () => {
       await signInAs("erin", "user", databaseUrl),
       await signInAs("frank", "user", databaseUrl),
     ];
+    categoryId = (await createCategory(app, admin, "Incident report tests")).id;
     published = await create("Gender violence", "published");
   });
 

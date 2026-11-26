@@ -9,9 +9,10 @@ export type PhenomenonRow = Selectable<PhenomenonTable>;
 
 /**
  * A definition from a request, rebuilt field by field. The contract's schemas allow extra
- * properties, and this keeps them out of what is stored.
+ * properties, and this keeps them out of what is stored. The category and the refresh
+ * interval are not part of it: each request reads them on its own terms.
  */
-export function definitionFromRequest(body: Schemas["PhenomenonDefinition"]): PhenomenonDefinition {
+export function definitionFromRequest(body: Schemas["PhenomenonDefinitionFields"]): PhenomenonDefinition {
   return {
     name: body.name,
     description: body.description,
@@ -87,6 +88,7 @@ export function phenomenonFromRow(row: PhenomenonRow): Phenomenon {
     characteristics: row.characteristics as Characteristic[],
     weightingFunction: row.weighting_function as WeightingExpression,
     refreshIntervalMinutes: row.refresh_interval_minutes,
+    categoryId: row.category_id,
     revision: row.revision,
   });
 }
@@ -102,6 +104,7 @@ export function phenomenonResponse(row: PhenomenonRow): Schemas["Phenomenon"] {
     description: row.description,
     characteristics: row.characteristics as Schemas["Characteristic"][],
     weightingFunction: row.weighting_function as Schemas["WeightingExpression"],
+    ...(row.category_id !== null && { categoryId: row.category_id }),
     refreshIntervalMinutes: row.refresh_interval_minutes,
     status: row.status,
     revision: row.revision,

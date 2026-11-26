@@ -7,7 +7,8 @@ ADR 0006 there.
 This document describes the target. Only part of it is built so far: the health slice, the
 contract edge, access token checks in `src/libs/auth/`, the persistence plumbing in
 `src/libs/db/`, the `account` module with authorization, the `region` module with the
-versioned region partition and its loader, the `phenomenon` module with the phenomenon index
+versioned region partition and its loader, the `category` module with the categories phenomena
+are grouped in, the `phenomenon` module with the phenomenon index
 and its recomputation as background jobs on pg-boss (`src/libs/jobs/`), and the
 `incident-report` module, which reads phenomena and regions through their `*.public.ts`. Events, the `ddd/` base classes
 and `dependency-cruiser` arrive when a module needs them.
