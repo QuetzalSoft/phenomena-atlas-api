@@ -30,6 +30,8 @@ services:
     # when it does not exist yet. The file is the source of truth: after changing it, run
     # `docker compose up -d --force-recreate keycloak`. Changes made in the console are lost.
     command: ["start-dev", "--import-realm"]
+    # The realm's SMTP settings default to the mailpit service below. A deployment sets the
+    # SMTP_* variables to its own mail server (ADR 0019 in the system repository).
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: admin
@@ -46,6 +48,19 @@ services:
       interval: 2s
       timeout: 5s
       retries: 60
+
+  # Catches every mail Keycloak and the API send, so none reaches a real inbox. Read them at
+  # http://localhost:8025.
+  mailpit:
+    image: axllent/mailpit:v1.33.1
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
 
 volumes:
   database:
