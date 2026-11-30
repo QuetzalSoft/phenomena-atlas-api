@@ -1,10 +1,12 @@
 import { Inject } from "@nestjs/common";
 import { CommandHandler, type ICommandHandler } from "@nestjs/cqrs";
 import { err, ok, type Result } from "neverthrow";
+import { JobQueue } from "../../../../libs/jobs/job-queue.js";
 import type { RegionRepositoryPort } from "../../database/region.repository.port.js";
 import { type PlannedChange, planChange } from "../../domain/partition-change.js";
 import { type PartitionChangeError, PartitionVersionConflictError } from "../../domain/region.errors.js";
 import { REGION_REPOSITORY } from "../../region.di-tokens.js";
+import { type PartitionVersionSaved, partitionVersionSavedEvent } from "../../region.events.js";
 import { SavePartitionVersionCommand } from "./save-partition-version.command.js";
 
 /** Carries a broken rule out of the transaction, so throwing it rolls the change back. */
@@ -16,7 +18,10 @@ class RejectedChange extends Error {
 
 @CommandHandler(SavePartitionVersionCommand)
 export class SavePartitionVersionService implements ICommandHandler<SavePartitionVersionCommand> {
-  constructor(@Inject(REGION_REPOSITORY) private readonly regions: RegionRepositoryPort) {}
+  constructor(
+    @Inject(REGION_REPOSITORY) private readonly regions: RegionRepositoryPort,
+    private readonly jobs: JobQueue,
+  ) {}
 
   async execute({ change, authorAccountId }: SavePartitionVersionCommand): Promise<Result<number, PartitionChangeError>> {
     try {
@@ -37,6 +42,8 @@ export class SavePartitionVersionService implements ICommandHandler<SavePartitio
           if (broken) {
             throw new RejectedChange(pointAtDrafts(broken, planned.value, createdIds));
           }
+          const saved: PartitionVersionSaved = { version: planned.value.version };
+          await this.jobs.publish(partitionVersionSavedEvent, saved);
           return planned.value.version;
         }),
       );

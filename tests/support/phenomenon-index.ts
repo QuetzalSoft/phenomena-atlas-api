@@ -1,7 +1,7 @@
 import { type Kysely, sql } from "kysely";
 import type { Database } from "../../src/libs/db/database.js";
-import type { Characteristic } from "../../src/modules/phenomenon/domain/characteristic.js";
-import type { WeightingExpression } from "../../src/modules/phenomenon/domain/weighting-expression.js";
+import type { CategoryCharacteristic, Characteristic } from "../../src/modules/phenomenon/domain/characteristic.js";
+import type { AggregateFunction, WeightingExpression, WeightingOperator } from "../../src/modules/phenomenon/domain/weighting-expression.js";
 
 // Rows written directly for the specs of the phenomenon index. The partition, phenomenon and
 // report rules belong to their modules and are tested there.
@@ -34,14 +34,41 @@ export async function createAuthor(db: Kysely<Database>, subject = "index-author
 }
 
 export const victims: Characteristic = { type: "number", key: "victims", label: "Victims", required: true, retired: false, integer: true };
-export const count: WeightingExpression = { kind: "aggregate", function: "count" };
-export const of = (fn: "sum" | "mean", key: string): WeightingExpression => ({ kind: "aggregate", function: fn, characteristicKey: key });
+export const armed: Characteristic = { type: "boolean", key: "armed", label: "Armed", required: false, retired: false };
+/** Fists is retired, but its reports still count at its weight. */
+export const weapon: CategoryCharacteristic = {
+  type: "category",
+  key: "weapon",
+  label: "Weapon",
+  required: false,
+  retired: false,
+  options: [
+    { key: "knife", label: "Knife", weight: 2, retired: false },
+    { key: "gun", label: "Gun", weight: 5, retired: false },
+    { key: "fists", label: "Fists", weight: 1, retired: true },
+  ],
+};
 
-/** A phenomenon whose only characteristic is `victims`, by its id. */
+export const count: WeightingExpression = { kind: "aggregate", function: "count" };
+export const of = (fn: AggregateFunction, key: string): WeightingExpression => ({ kind: "aggregate", function: fn, characteristicKey: key });
+export const number = (value: number): WeightingExpression => ({ kind: "number", value });
+export const population: WeightingExpression = { kind: "population" };
+export const operation = (operator: WeightingOperator, left: WeightingExpression, right: WeightingExpression): WeightingExpression => ({
+  kind: "operation",
+  operator,
+  left,
+  right,
+});
+
+/** A phenomenon with those characteristics, `victims` alone by default, by its id. */
 export async function insertPhenomenon(
   db: Kysely<Database>,
   weightingFunction: WeightingExpression,
-  { status = "published", revision = 2 }: { status?: "draft" | "published" | "archived"; revision?: number } = {},
+  {
+    status = "published",
+    revision = 2,
+    characteristics = [victims],
+  }: { status?: "draft" | "published" | "archived"; revision?: number; characteristics?: Characteristic[] } = {},
 ): Promise<number> {
   const { id } = await db
     .insertInto("phenomenon")
@@ -49,7 +76,7 @@ export async function insertPhenomenon(
       name: "Gender violence",
       description: "",
       status,
-      characteristics: JSON.stringify([victims]),
+      characteristics: JSON.stringify(characteristics),
       weighting_function: JSON.stringify(weightingFunction),
       revision,
       refresh_interval_minutes: 60,

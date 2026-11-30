@@ -1,4 +1,5 @@
 import type { NestExpressApplication } from "@nestjs/platform-express";
+import { sql } from "kysely";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { inject } from "vitest";
@@ -9,6 +10,7 @@ import {
   loadInitialPartition,
   PartitionAlreadyLoadedError,
 } from "../src/modules/region/commands/load-initial-partition/load-initial-partition.js";
+import { phenomenonIndexFanOutQueue } from "../src/modules/phenomenon/commands/recompute-index/phenomenon-index.jobs.js";
 import { signInAs } from "./support/accounts.js";
 import { startTestApp } from "./support/app.js";
 
@@ -120,6 +122,22 @@ describe("regions", () => {
   });
   const save = (change: Schemas["PartitionChange"], token = admin) =>
     http().post("/region-partition/versions").auth(token, { type: "bearer" }).send(change);
+  /**
+   * The jobs a saved partition version queued to recompute every phenomenon index, through its
+   * event. The test app works no jobs, so they stay queued. `clear` removes them first.
+   */
+  const indexFanOuts = async ({ clear = false } = {}) => {
+    const db = createDatabase(inject("databaseUrl"));
+    try {
+      if (clear) {
+        await sql`DELETE FROM pgboss.job WHERE name = ${phenomenonIndexFanOutQueue}`.execute(db);
+      }
+      const { rows } = await sql<{ data: unknown }>`SELECT data FROM pgboss.job WHERE name = ${phenomenonIndexFanOutQueue}`.execute(db);
+      return rows.map((row) => row.data);
+    } finally {
+      await db.destroy();
+    }
+  };
 
   describe("before the initial load", () => {
     it("has no partition to read", async () => {
@@ -223,6 +241,7 @@ describe("regions", () => {
     });
 
     it("refuses each broken rule with its own code, and saves nothing", async () => {
+      await indexFanOuts({ clear: true });
       const partition = await current();
       const beta = named(partition, "Beta");
       const delta = named(partition, "Delta");
@@ -257,6 +276,7 @@ describe("regions", () => {
         expect(response.body, code).toMatchObject({ code, ...(Object.keys(details).length > 0 && { details }) });
       }
       expect((await current()).version).toBe(1);
+      expect(await indexFanOuts()).toEqual([]);
     });
 
     it("splits a region: the original keeps its id and the new piece gets a new one", async () => {
@@ -287,6 +307,8 @@ describe("regions", () => {
       expect(partition.version).toBe(2);
       expect(named(partition, "Beta").id).toBe(beta.id);
       expect(named(partition, "Beta East")).toMatchObject({ id: added, properties: { population: 50 } });
+      // Every phenomenon index is to be recomputed on the new version.
+      expect(await indexFanOuts()).toEqual([{ version: 2 }]);
     });
 
     it("moves a shared border by changing both neighbours together", async () => {

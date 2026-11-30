@@ -9,6 +9,11 @@ export interface AppConfig {
   validateResponses: boolean;
   /** PostgreSQL connection URL. Required, so a missing setting never points at the wrong database. */
   databaseUrl: string;
+  /**
+   * Whether this process works background jobs, such as recomputing phenomenon indexes, and
+   * sends scheduled ones. On unless JOB_WORKERS is "false". Off, it still queues them.
+   */
+  jobWorkers: boolean;
   /** Which access tokens to accept. Required, so a missing setting never weakens the check. */
   auth: AccessTokenOptions;
   /** The service account that edits account details in Keycloak. Required, like the checks above. */
@@ -24,6 +29,7 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       .filter(Boolean),
     validateResponses: env.VALIDATE_RESPONSES === "true",
     databaseUrl: loadDatabaseUrl(env),
+    jobWorkers: env.JOB_WORKERS !== "false",
     auth: {
       issuer: required(env, "AUTH_ISSUER"),
       audience: required(env, "AUTH_AUDIENCE"),

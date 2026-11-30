@@ -8,14 +8,16 @@ export const testWebOrigin = "http://localhost:3000";
 
 /**
  * The application as main.ts builds it, against the test database and Keycloak, with responses
- * validated. `overrides` replace environment variables, such as to give it a wrong secret or
- * another database.
+ * validated and no job workers, so that what a spec queues stays queued for it to check.
+ * `overrides` replace environment variables, such as to give it a wrong secret or another
+ * database.
  */
 export async function startTestApp(overrides: Record<string, string> = {}): Promise<NestExpressApplication> {
   const app = await createApp(
     loadAppConfig({
       WEB_ORIGIN: testWebOrigin,
       VALIDATE_RESPONSES: "true",
+      JOB_WORKERS: "false",
       DATABASE_URL: inject("databaseUrl"),
       ...testAuthEnv(),
       ...overrides,

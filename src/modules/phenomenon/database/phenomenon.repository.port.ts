@@ -15,6 +15,9 @@ export interface PhenomenonRepositoryPort {
 
   delete(id: number): Promise<void>;
 
+  /** Every published phenomenon's id and refresh interval, by id. */
+  findPublished(): Promise<{ id: number; refreshIntervalMinutes: number }[]>;
+
   /** Runs `work` in one transaction. See TransactionManager.run. */
   transaction<T>(work: () => Promise<T>): Promise<T>;
 }

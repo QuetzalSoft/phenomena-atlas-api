@@ -55,6 +55,16 @@ export class PhenomenonRepository implements PhenomenonRepositoryPort {
     await this.db.deleteFrom("phenomenon").where("id", "=", id).execute();
   }
 
+  async findPublished(): Promise<{ id: number; refreshIntervalMinutes: number }[]> {
+    const rows = await this.db
+      .selectFrom("phenomenon")
+      .select(["id", "refresh_interval_minutes"])
+      .where("status", "=", "published")
+      .orderBy("id")
+      .execute();
+    return rows.map((row) => ({ id: row.id, refreshIntervalMinutes: row.refresh_interval_minutes }));
+  }
+
   transaction<T>(work: () => Promise<T>): Promise<T> {
     return this.transactions.run(work);
   }

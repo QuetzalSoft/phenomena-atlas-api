@@ -1,4 +1,4 @@
-import { type DynamicModule, Inject, Module, type OnModuleDestroy } from "@nestjs/common";
+import { type DynamicModule, Inject, Module, type OnApplicationShutdown } from "@nestjs/common";
 import type { Kysely } from "kysely";
 import { createDatabase, DATABASE, type Database } from "./database.js";
 import { TransactionManager } from "./transaction-manager.js";
@@ -9,7 +9,7 @@ export interface DatabaseOptions {
 
 /** Provides the Kysely instance and the transaction manager to every module. */
 @Module({})
-export class DatabaseModule implements OnModuleDestroy {
+export class DatabaseModule implements OnApplicationShutdown {
   constructor(@Inject(DATABASE) private readonly db: Kysely<Database>) {}
 
   static forRoot(options: DatabaseOptions): DynamicModule {
@@ -21,7 +21,9 @@ export class DatabaseModule implements OnModuleDestroy {
     };
   }
 
-  async onModuleDestroy(): Promise<void> {
+  // The last thing to close: module destroy hooks, such as the job queue's graceful stop, may
+  // still run queries.
+  async onApplicationShutdown(): Promise<void> {
     await this.db.destroy();
   }
 }

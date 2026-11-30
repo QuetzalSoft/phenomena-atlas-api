@@ -2,283 +2,263 @@ import { type Kysely, sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase, type Database } from "../src/libs/db/database.js";
 import { TransactionManager } from "../src/libs/db/transaction-manager.js";
+import { createPgBoss, JobQueue } from "../src/libs/jobs/job-queue.js";
 import { ChangePhenomenonStatusCommand } from "../src/modules/phenomenon/commands/change-phenomenon-status/change-phenomenon-status.command.js";
 import { ChangePhenomenonStatusService } from "../src/modules/phenomenon/commands/change-phenomenon-status/change-phenomenon-status.service.js";
-import { recomputeDueIndexes } from "../src/modules/phenomenon/commands/recompute-due-indexes/recompute-due-indexes.js";
-import { createHandler } from "../src/modules/phenomenon/commands/recompute-due-indexes/recompute-due-indexes.lambda.js";
-import { PhenomenonIndexCalculator, phenomenonIndexLockSpace } from "../src/modules/phenomenon/database/phenomenon-index.calculator.js";
+import { phenomenonIndexFanOutQueue, PhenomenonIndexJobs } from "../src/modules/phenomenon/commands/recompute-index/phenomenon-index.jobs.js";
+import { UpdatePhenomenonCommand } from "../src/modules/phenomenon/commands/update-phenomenon/update-phenomenon.command.js";
+import { UpdatePhenomenonService } from "../src/modules/phenomenon/commands/update-phenomenon/update-phenomenon.service.js";
+import { PhenomenonIndexCalculator } from "../src/modules/phenomenon/database/phenomenon-index.calculator.js";
+import { PhenomenonIndexScheduler, phenomenonIndexQueue } from "../src/modules/phenomenon/database/phenomenon-index.scheduler.js";
 import { PhenomenonRepository } from "../src/modules/phenomenon/database/phenomenon.repository.js";
+import { refreshRule } from "../src/modules/phenomenon/database/refresh-schedule.js";
+import type { PhenomenonDefinition } from "../src/modules/phenomenon/domain/phenomenon.entity.js";
+import { partitionVersionSavedEvent } from "../src/modules/region/region.public.js";
 import { createIsolatedDatabase } from "./support/database.js";
-import { computationOf, count, createAuthor, fileReports, indexOf, insertPhenomenon, of, seedPartition } from "./support/phenomenon-index.js";
+import { computationOf, count, createAuthor, fileReports, indexOf, insertPhenomenon, of, seedPartition, victims } from "./support/phenomenon-index.js";
 
-// Each describe has a database of its own with its own partition: which phenomena are due
-// depends on every phenomenon in the database, and the shared one has no fixed partition.
+// Each describe has a database of its own, with the partition of support/phenomenon-index.ts and
+// a pg-boss wired as the application wires it: what is queued and scheduled depends on every
+// phenomenon in the database.
 
-/** A database of its own, with the partition of support/phenomenon-index.ts and a report author. */
-async function isolated(name: string) {
+/** The pieces of the phenomenon module over one transaction manager, as the application injects them. */
+async function isolated(name: string, { workers }: { workers: boolean }) {
   const url = await createIsolatedDatabase(name);
   const db = createDatabase(url);
   await seedPartition(db);
-  return { url, db, author: await createAuthor(db), calculator: new PhenomenonIndexCalculator(new TransactionManager(db)) };
-}
-
-/** A logger that keeps what it is told. */
-function recordingLogger() {
-  const logged: string[] = [];
-  const errors: string[] = [];
-  return { logged, errors, log: (message: string) => logged.push(message), error: (message: string) => errors.push(message) };
-}
-
-/** Holds the phenomenon's index lock from another connection until `release` is called. */
-async function holdLock(db: Kysely<Database>, phenomenonId: number) {
-  let release = () => {};
-  const released = new Promise<void>((resolve) => (release = resolve));
-  let locked = () => {};
-  const isLocked = new Promise<void>((resolve) => (locked = resolve));
-  const holder = db.transaction().execute(async (transaction) => {
-    await sql`SELECT pg_advisory_xact_lock(${phenomenonIndexLockSpace}::integer, ${phenomenonId}::integer)`.execute(transaction);
-    locked();
-    await released;
-  });
-  await isLocked;
-  return async () => {
-    release();
-    await holder;
+  const transactions = new TransactionManager(db);
+  const queue = new JobQueue(createPgBoss({ url, workers }), transactions, workers);
+  await queue.start();
+  const repository = new PhenomenonRepository(transactions);
+  const calculator = new PhenomenonIndexCalculator(transactions);
+  const scheduler = new PhenomenonIndexScheduler(queue);
+  const indexJobs = new PhenomenonIndexJobs(queue, transactions, calculator, scheduler, repository);
+  await indexJobs.onApplicationBootstrap();
+  return {
+    db,
+    queue,
+    indexJobs,
+    scheduler,
+    transactions,
+    author: await createAuthor(db),
+    changeStatus: (id: number, baseRevision: number, status: "published" | "archived") =>
+      new ChangePhenomenonStatusService(repository, scheduler).execute(new ChangePhenomenonStatusCommand(id, baseRevision, status)),
+    update: (id: number, baseRevision: number, refreshIntervalMinutes?: number, name = "Gender violence") =>
+      new UpdatePhenomenonService(repository, scheduler).execute(new UpdatePhenomenonCommand(id, baseRevision, definition(name), refreshIntervalMinutes)),
+    close: async () => {
+      await queue.stop();
+      await db.destroy();
+    },
   };
 }
 
-/** Moves the last computation back in time, as if it had run that many minutes ago. */
-const computedMinutesAgo = (db: Kysely<Database>, phenomenonId: number, minutes: number) =>
-  sql`UPDATE phenomenon_index_computation SET computed_at = now() - make_interval(mins => ${minutes}::integer) WHERE phenomenon_id = ${phenomenonId}`.execute(db);
+const definition = (name: string): PhenomenonDefinition => ({ name, description: "", characteristics: [victims], weightingFunction: count });
 
-describe("which phenomena are due", () => {
-  let db: Kysely<Database>;
-  let calculator: PhenomenonIndexCalculator;
+/** The phenomenon's schedule, as pg-boss stores it. */
+const scheduleOf = async (db: Kysely<Database>, id: number) =>
+  (await sql<{ cron: string; kind: string }>`SELECT cron, kind FROM pgboss.schedule WHERE name = ${phenomenonIndexQueue} AND key = ${String(id)}`.execute(db))
+    .rows[0];
+
+/** The phenomenon's index jobs, oldest first. */
+const jobsOf = async (db: Kysely<Database>, id: number) =>
+  (
+    await sql<{ state: string; retry_count: number; retry_limit: number }>`
+      SELECT state, retry_count, retry_limit FROM pgboss.job
+      WHERE name = ${phenomenonIndexQueue} AND singleton_key = ${String(id)}
+      ORDER BY created_on
+    `.execute(db)
+  ).rows;
+
+/** Resolves once `check` holds, polling, or fails after `timeoutMs`. */
+async function eventually(check: () => Promise<boolean>, timeoutMs = 20_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await check())) {
+    if (Date.now() > deadline) {
+      throw new Error("Timed out waiting for the condition.");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
+describe("scheduling a phenomenon's index", () => {
+  let app: Awaited<ReturnType<typeof isolated>>;
 
   beforeAll(async () => {
-    ({ db, calculator } = await isolated("index_due"));
+    app = await isolated("index_scheduling", { workers: false });
   });
 
   afterAll(async () => {
-    await db.destroy();
+    await app.close();
   });
 
-  const computed = async () => {
-    const id = await insertPhenomenon(db, count);
-    await calculator.recompute(id, { wait: true });
-    return id;
-  };
+  it("publishing schedules it at its refresh interval and queues a computation", async () => {
+    const id = await insertPhenomenon(app.db, count, { status: "draft", revision: 1 });
 
-  it("includes a published phenomenon that was never computed", async () => {
-    const id = await insertPhenomenon(db, count);
-    expect(await calculator.findDue()).toContain(id);
+    expect((await app.changeStatus(id, 1, "published")).isOk()).toBe(true);
+
+    expect(await scheduleOf(app.db, id)).toMatchObject({ kind: "rrule", cron: expect.stringContaining("RRULE:FREQ=MINUTELY;INTERVAL=60") as string });
+    expect(await jobsOf(app.db, id)).toEqual([{ state: "created", retry_count: 0, retry_limit: 3 }]);
+    // Publishing no longer computes: the job does.
+    expect(await computationOf(app.db, id)).toBeUndefined();
   });
 
-  it("leaves out one computed within its refresh interval", async () => {
-    const id = await computed();
-    expect(await calculator.findDue()).not.toContain(id);
+  it("writes the schedule and the job in the transaction of the change, so a rollback leaves neither", async () => {
+    const id = await insertPhenomenon(app.db, count);
+
+    await expect(
+      app.transactions.run(async () => {
+        await app.scheduler.schedule(id, 60);
+        await app.scheduler.recomputeNow(id);
+        throw new Error("Rolled back.");
+      }),
+    ).rejects.toThrow("Rolled back.");
+
+    expect(await scheduleOf(app.db, id)).toBeUndefined();
+    expect(await jobsOf(app.db, id)).toEqual([]);
   });
 
-  it("includes one whose refresh interval has elapsed since its last computation", async () => {
-    const id = await computed();
-    await computedMinutesAgo(db, id, 61);
-    expect(await calculator.findDue()).toContain(id);
+  it("archiving removes the schedule", async () => {
+    const id = await insertPhenomenon(app.db, count, { status: "draft", revision: 1 });
+    await app.changeStatus(id, 1, "published");
+
+    expect((await app.changeStatus(id, 2, "archived")).isOk()).toBe(true);
+
+    expect(await scheduleOf(app.db, id)).toBeUndefined();
   });
 
-  it("includes one whose revision changed since its last computation", async () => {
-    const id = await computed();
-    await sql`UPDATE phenomenon SET revision = revision + 1 WHERE id = ${id}`.execute(db);
-    expect(await calculator.findDue()).toContain(id);
+  it("a new refresh interval replaces the schedule", async () => {
+    const id = await insertPhenomenon(app.db, count, { status: "draft", revision: 1 });
+    await app.changeStatus(id, 1, "published");
+
+    expect((await app.update(id, 2, 15)).isOk()).toBe(true);
+
+    expect((await scheduleOf(app.db, id))?.cron).toContain("INTERVAL=15");
   });
 
-  it("never includes a draft or an archived phenomenon", async () => {
-    const draft = await insertPhenomenon(db, count, { status: "draft" });
-    const archived = await insertPhenomenon(db, count, { status: "archived" });
-    const due = await calculator.findDue();
-    expect(due).not.toContain(draft);
-    expect(due).not.toContain(archived);
+  it("editing a published phenomenon queues one computation, however many edits come before it runs", async () => {
+    const id = await insertPhenomenon(app.db, count, { status: "draft", revision: 1 });
+    await app.changeStatus(id, 1, "published");
+
+    await app.update(id, 2, undefined, "Renamed once");
+    await app.update(id, 3, undefined, "Renamed twice");
+
+    expect(await jobsOf(app.db, id)).toHaveLength(1);
   });
 
-  it("puts the never computed first, then the most overdue", async () => {
-    const never = await insertPhenomenon(db, count);
-    const longOverdue = await computed();
-    await computedMinutesAgo(db, longOverdue, 180);
-    const justOverdue = await computed();
-    await computedMinutesAgo(db, justOverdue, 61);
-    // Due because it changed, though its interval has not elapsed: the least overdue.
-    const changed = await computed();
-    await sql`UPDATE phenomenon SET revision = revision + 1 WHERE id = ${changed}`.execute(db);
+  it("editing a draft schedules and queues nothing", async () => {
+    const id = await insertPhenomenon(app.db, count, { status: "draft", revision: 1 });
 
-    const ours = new Set([never, longOverdue, justOverdue, changed]);
-    expect((await calculator.findDue()).filter((id) => ours.has(id))).toEqual([never, longOverdue, justOverdue, changed]);
+    expect((await app.update(id, 1, 15)).isOk()).toBe(true);
+
+    expect(await scheduleOf(app.db, id)).toBeUndefined();
+    expect(await jobsOf(app.db, id)).toEqual([]);
   });
 
-  // Last: a new partition version makes every phenomenon in this database due.
-  it("includes one computed before the latest partition version", async () => {
-    const id = await computed();
-    expect(await calculator.findDue()).not.toContain(id);
+  it("a new partition version is fanned out to one computation per published phenomenon", async () => {
+    const published = await insertPhenomenon(app.db, count);
+    const draft = await insertPhenomenon(app.db, count, { status: "draft" });
 
-    await sql`INSERT INTO partition_version (number) VALUES (2)`.execute(db);
+    await app.queue.publish(partitionVersionSavedEvent, { version: 2 });
+    const fanOut = await sql<{ name: string }>`SELECT name FROM pgboss.job WHERE name = ${phenomenonIndexFanOutQueue}`.execute(app.db);
+    expect(fanOut.rows).toHaveLength(1);
 
-    expect(await calculator.findDue()).toContain(id);
+    // What the fan-out worker does.
+    await app.indexJobs.recomputeAllPublished();
+    expect(await jobsOf(app.db, published)).toHaveLength(1);
+    expect(await jobsOf(app.db, draft)).toEqual([]);
   });
 });
 
-describe("a tick", () => {
-  let url: string;
-  let db: Kysely<Database>;
-  let author: string;
-  let calculator: PhenomenonIndexCalculator;
+describe("reconciling the schedules on start", () => {
+  let app: Awaited<ReturnType<typeof isolated>>;
 
   beforeAll(async () => {
-    ({ url, db, author, calculator } = await isolated("index_tick"));
+    app = await isolated("index_reconciliation", { workers: false });
   });
 
   afterAll(async () => {
-    await db.destroy();
+    await app.close();
   });
 
-  it("computes every phenomenon that is due, and logs nothing when nothing is", async () => {
-    const first = await insertPhenomenon(db, count);
-    const second = await insertPhenomenon(db, count);
-    await fileReports(db, author, first, [[1, {}]]);
-    const logger = recordingLogger();
+  it("schedules what is missing, fixes what differs, removes orphans, and keeps what matches", async () => {
+    const missing = await insertPhenomenon(app.db, count);
+    const differs = await insertPhenomenon(app.db, count);
+    const matches = await insertPhenomenon(app.db, count);
+    const archived = await insertPhenomenon(app.db, count, { status: "archived" });
+    await app.queue.schedule(phenomenonIndexQueue, refreshRule(30, new Date()), { phenomenonId: differs }, { key: String(differs) });
+    const kept = refreshRule(60, new Date("2026-01-01T00:00:00Z"));
+    await app.queue.schedule(phenomenonIndexQueue, kept, { phenomenonId: matches }, { key: String(matches) });
+    await app.queue.schedule(phenomenonIndexQueue, kept, { phenomenonId: archived }, { key: String(archived) });
 
-    expect(await recomputeDueIndexes(calculator, { logger })).toEqual({ computed: 2, skipped: 0, failed: 0 });
-    expect(await indexOf(db, first)).toEqual({ 1: 1, 2: 0, 3: 0, 4: 0 });
-    expect(await computationOf(db, second)).toBeDefined();
-    expect(logger.logged).toEqual(["Index tick: 2 computed, 0 skipped, 0 failed."]);
+    await app.indexJobs.reconcile();
 
-    expect(await recomputeDueIndexes(calculator, { logger })).toEqual({ computed: 0, skipped: 0, failed: 0 });
-    expect(logger.logged).toHaveLength(1);
+    expect((await scheduleOf(app.db, missing))?.cron).toContain("INTERVAL=60");
+    expect((await scheduleOf(app.db, differs))?.cron).toContain("INTERVAL=60");
+    expect((await scheduleOf(app.db, matches))?.cron).toBe(kept);
+    expect(await scheduleOf(app.db, archived)).toBeUndefined();
   });
 
-  it("logs a failure with the phenomenon's id and goes on with the rest", async () => {
-    const failing = await insertPhenomenon(db, of("sum", "victims"));
-    const fine = await insertPhenomenon(db, count);
-    await fileReports(db, author, failing, [[1, { victims: "many" }]]);
-    const logger = recordingLogger();
+  it("queues the published phenomena whose index is missing or outdated", async () => {
+    const never = await insertPhenomenon(app.db, count);
+    const archived = await insertPhenomenon(app.db, count, { status: "archived" });
 
-    try {
-      expect(await recomputeDueIndexes(calculator, { logger })).toEqual({ computed: 1, skipped: 0, failed: 1 });
-      expect(logger.errors).toEqual([expect.stringContaining(`phenomenon ${failing} failed`)]);
-      expect(await computationOf(db, failing)).toBeUndefined();
-      expect(await computationOf(db, fine)).toBeDefined();
-      expect(await calculator.findDue()).toEqual([failing]);
-    } finally {
-      // Out of the way of the tests below, where it would fail again.
-      await sql`UPDATE phenomenon SET status = 'archived' WHERE id = ${failing}`.execute(db);
-    }
-  });
+    await app.indexJobs.reconcile();
 
-  it("starts nothing once its deadline has passed, leaving the rest due", async () => {
-    const id = await insertPhenomenon(db, count);
-
-    expect(await recomputeDueIndexes(calculator, { deadline: Date.now() - 1, logger: recordingLogger() })).toEqual({ computed: 0, skipped: 0, failed: 0 });
-    expect(await computationOf(db, id)).toBeUndefined();
-    expect(await calculator.findDue()).toEqual([id]);
-
-    await calculator.recompute(id, { wait: true });
-  });
-
-  it("skips a phenomenon whose computation is under way elsewhere", async () => {
-    const id = await insertPhenomenon(db, count);
-    const other = createDatabase(url);
-    const release = await holdLock(other, id);
-    try {
-      expect(await recomputeDueIndexes(calculator, { logger: recordingLogger() })).toEqual({ computed: 0, skipped: 1, failed: 0 });
-      expect(await computationOf(db, id)).toBeUndefined();
-    } finally {
-      await release();
-      await other.destroy();
-    }
-
-    expect(await recomputeDueIndexes(calculator, { logger: recordingLogger() })).toEqual({ computed: 1, skipped: 0, failed: 0 });
+    expect(await jobsOf(app.db, never)).toHaveLength(1);
+    expect(await jobsOf(app.db, archived)).toEqual([]);
   });
 });
 
-describe("publishing a phenomenon", () => {
-  let db: Kysely<Database>;
-  let author: string;
-  let service: ChangePhenomenonStatusService;
+// The workers poll their queues every 2 seconds, so a job takes a few seconds to be worked.
+describe("working the index jobs", { timeout: 30_000 }, () => {
+  let app: Awaited<ReturnType<typeof isolated>>;
 
   beforeAll(async () => {
-    ({ db, author } = await isolated("index_publish"));
-    // One manager for both, as the application injects: the calculator joins the transaction
-    // the service opens only through the manager that opened it.
-    const transactions = new TransactionManager(db);
-    service = new ChangePhenomenonStatusService(new PhenomenonRepository(transactions), new PhenomenonIndexCalculator(transactions));
+    app = await isolated("index_workers", { workers: true });
   });
 
   afterAll(async () => {
-    await db.destroy();
+    await app.close();
   });
 
-  const changeStatus = (id: number, baseRevision: number, status: "published" | "archived") =>
-    service.execute(new ChangePhenomenonStatusCommand(id, baseRevision, status));
-  const stateOf = (id: number) => db.selectFrom("phenomenon").select(["status", "revision"]).where("id", "=", id).executeTakeFirstOrThrow();
-
-  it("computes its index in the same transaction", async () => {
-    const id = await insertPhenomenon(db, count, { status: "draft", revision: 1 });
-    await fileReports(db, author, id, [
+  it("computes the index of a phenomenon once it is published", async () => {
+    const id = await insertPhenomenon(app.db, count, { status: "draft", revision: 1 });
+    await fileReports(app.db, app.author, id, [
       [1, {}],
       [3, {}],
     ]);
 
-    expect((await changeStatus(id, 1, "published")).isOk()).toBe(true);
+    await app.changeStatus(id, 1, "published");
 
-    expect(await indexOf(db, id)).toEqual({ 1: 1, 2: 0, 3: 1, 4: 0 });
-    expect(await computationOf(db, id)).toMatchObject({ phenomenon_revision: 2, partition_version: 1 });
+    await eventually(async () => (await computationOf(app.db, id)) !== undefined);
+    expect(await indexOf(app.db, id)).toEqual({ 1: 1, 2: 0, 3: 1, 4: 0 });
+    expect(await computationOf(app.db, id)).toMatchObject({ phenomenon_revision: 2, partition_version: 1 });
   });
 
-  it("leaves the phenomenon a draft when the computation fails", async () => {
-    const id = await insertPhenomenon(db, of("sum", "victims"), { status: "draft", revision: 1 });
-    await fileReports(db, author, id, [[1, { victims: "many" }]]);
+  it("recomputes after an edit, from the new revision", async () => {
+    const id = await insertPhenomenon(app.db, count, { status: "draft", revision: 1 });
+    await app.changeStatus(id, 1, "published");
+    await eventually(async () => (await computationOf(app.db, id))?.phenomenon_revision === 2);
 
-    await expect(changeStatus(id, 1, "published")).rejects.toThrow(/double precision/);
+    await app.update(id, 2, undefined, "Renamed");
 
-    expect(await stateOf(id)).toEqual({ status: "draft", revision: 1 });
-    expect(await computationOf(db, id)).toBeUndefined();
+    await eventually(async () => (await computationOf(app.db, id))?.phenomenon_revision === 3);
   });
 
-  it("does not compute when archiving, and computes again when publishing again", async () => {
-    const id = await insertPhenomenon(db, count, { status: "draft", revision: 1 });
-    await changeStatus(id, 1, "published");
-    const published = await computationOf(db, id);
-    await fileReports(db, author, id, [[2, {}]]);
+  it("fails a computation that throws, to be retried, and keeps the phenomenon published", async () => {
+    const id = await insertPhenomenon(app.db, of("sum", "victims"), { status: "draft", revision: 1 });
+    await fileReports(app.db, app.author, id, [[1, { victims: "many" }]]);
 
-    expect((await changeStatus(id, 2, "archived")).isOk()).toBe(true);
-    expect(await computationOf(db, id)).toEqual(published);
-    expect(await indexOf(db, id)).toEqual({ 1: 0, 2: 0, 3: 0, 4: 0 });
+    expect((await app.changeStatus(id, 1, "published")).isOk()).toBe(true);
 
-    expect((await changeStatus(id, 3, "published")).isOk()).toBe(true);
-    expect(await computationOf(db, id)).toMatchObject({ phenomenon_revision: 4 });
-    expect(await indexOf(db, id)).toEqual({ 1: 0, 2: 1, 3: 0, 4: 0 });
-  });
-});
-
-describe("the Lambda handler", () => {
-  let db: Kysely<Database>;
-
-  beforeAll(async () => {
-    ({ db } = await isolated("index_handler"));
-  });
-
-  afterAll(async () => {
-    await db.destroy();
-  });
-
-  const contextWith = (remainingMs: number) => ({ getRemainingTimeInMillis: () => remainingMs });
-
-  it("runs one tick and returns its summary, starting nothing within the margin before the timeout", async () => {
-    const id = await insertPhenomenon(db, count);
-    const handler = createHandler(db, { marginSeconds: 60, logger: recordingLogger() });
-
-    // 30 seconds left is inside the 60-second margin.
-    expect(await handler({}, contextWith(30_000))).toEqual({ computed: 0, skipped: 0, failed: 0 });
-    expect(await computationOf(db, id)).toBeUndefined();
-
-    expect(await handler({}, contextWith(300_000))).toEqual({ computed: 1, skipped: 0, failed: 0 });
-    expect(await computationOf(db, id)).toBeDefined();
+    // pg-boss counts the retry when it starts it, so the first failure leaves the count at 0.
+    await eventually(async () => (await jobsOf(app.db, id)).some((job) => job.state === "retry"));
+    const [failure] = (
+      await sql<{ message: string }>`SELECT output->>'message' AS message FROM pgboss.job WHERE name = ${phenomenonIndexQueue} AND singleton_key = ${String(id)}`.execute(app.db)
+    ).rows;
+    expect(failure?.message).toMatch(/double precision/);
+    expect(await computationOf(app.db, id)).toBeUndefined();
+    const { status } = await app.db.selectFrom("phenomenon").select("status").where("id", "=", id).executeTakeFirstOrThrow();
+    expect(status).toBe("published");
   });
 });
