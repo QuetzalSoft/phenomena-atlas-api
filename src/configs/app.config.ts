@@ -1,5 +1,6 @@
 import type { AccessTokenOptions } from "../libs/auth/access-token-verifier.js";
 import type { KeycloakAdminOptions } from "../libs/identity/keycloak-admin-options.js";
+import type { MailOptions } from "../libs/mail/mail-options.js";
 
 export interface AppConfig {
   port: number;
@@ -18,6 +19,8 @@ export interface AppConfig {
   auth: AccessTokenOptions;
   /** The service account that edits account details in Keycloak. Required, like the checks above. */
   keycloakAdmin: KeycloakAdminOptions;
+  /** The SMTP server mail goes through. Required, so a missing setting never loses mail silently. */
+  mail: MailOptions;
 }
 
 export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -41,6 +44,30 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       clientId: required(env, "KEYCLOAK_ADMIN_CLIENT_ID"),
       clientSecret: required(env, "KEYCLOAK_ADMIN_CLIENT_SECRET"),
     },
+    mail: loadMailOptions(env),
+  };
+}
+
+/** The same SMTP_* variables Keycloak's realm reads, so one set configures both. */
+function loadMailOptions(env: NodeJS.ProcessEnv): MailOptions {
+  const port = Number(required(env, "SMTP_PORT"));
+  if (!Number.isInteger(port) || port <= 0) {
+    throw new Error("SMTP_PORT is not a port number.");
+  }
+  const user = env.SMTP_USER || undefined;
+  const password = env.SMTP_PASSWORD || undefined;
+  if (Boolean(user) !== Boolean(password)) {
+    throw new Error("SMTP_USER and SMTP_PASSWORD are set together or not at all.");
+  }
+  return {
+    host: required(env, "SMTP_HOST"),
+    port,
+    ssl: env.SMTP_SSL === "true",
+    starttls: env.SMTP_STARTTLS === "true",
+    user,
+    password,
+    from: required(env, "SMTP_FROM"),
+    fromName: env.SMTP_FROM_NAME || "Phenomena Atlas",
   };
 }
 
