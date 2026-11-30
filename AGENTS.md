@@ -67,7 +67,7 @@ bun run build && bun run migrate       # apply pending migrations; `migrate down
 bun run set-role 00000000-0000-4000-8000-000000000001 admin   # make the realm's `admin` user an admin
 bun run load-regions # load version 1 of the region partition; see below
 bun run dev          # watch mode on :8000
-bun run jobs:dashboard  # pg-boss's dashboard of queues, jobs and schedules on :3100
+bun run jobs:dashboard  # pg-boss's dashboard of queues, jobs and schedules on :3200
 bun run build && bun run start
 bun run typecheck
 bun run lint
@@ -104,7 +104,7 @@ to Resend in deployments (ADR 0019 in the system repository). Keycloak and the A
 same `SMTP_*` variables; the README's "Email" section lists them. The realm has `verifyEmail`
 on, so a test that changes someone's email confirms it (`confirmEmail` in
 `tests/support/keycloak.ts`) before signing them in again. `bun run jobs:dashboard` serves
-`@pg-boss/dashboard` on http://localhost:3100, over `DATABASE_URL`; it can also retry and
+`@pg-boss/dashboard` on http://localhost:3200, over `DATABASE_URL`; it can also retry and
 cancel jobs, so add `PGBOSS_DASHBOARD_READ_ONLY=true` to only look.
 
 Bun uses the isolated linker (`bunfig.toml`). The hoisted layout resolved
