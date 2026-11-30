@@ -6,15 +6,21 @@ import { PhenomenonIndexCalculator, phenomenonIndexLockSpace } from "../src/modu
 import type { WeightingExpression } from "../src/modules/phenomenon/domain/weighting-expression.js";
 import { createIsolatedDatabase } from "./support/database.js";
 import {
+  armed,
   computationOf as computationIn,
   count,
   createAuthor,
   fileReports,
   indexOf as indexIn,
   insertPhenomenon,
+  number,
   of,
+  operation,
+  population,
   seedPartition,
   square,
+  victims,
+  weapon,
 } from "./support/phenomenon-index.js";
 
 describe("computing a phenomenon's index", () => {
@@ -61,6 +67,82 @@ describe("computing a phenomenon's index", () => {
     expect(await indexOf(counted)).toEqual({ 1: 2, 2: 0, 3: 0, 4: 0 });
     expect(await indexOf(summed)).toEqual({ 1: 5, 2: 0, 3: 0, 4: 0 });
     expect(await indexOf(averaged)).toEqual({ 1: 2.5, 2: null, 3: null, 4: null });
+  });
+
+  // The weighting function's SQL runs against Postgres in the tests below, for every kind of
+  // value and node; weighting-expression.sql.spec.ts only checks the text it generates.
+
+  it("counts yes as 1 and no as 0, and leaves a report without a value out of the sum and the mean", async () => {
+    const summed = await phenomenon(of("sum", "armed"), { characteristics: [armed] });
+    const averaged = await phenomenon(of("mean", "armed"), { characteristics: [armed] });
+    for (const id of [summed, averaged]) {
+      await file(id, [
+        [1, { armed: true }],
+        [1, { armed: false }],
+        [1, {}],
+        [2, {}],
+      ]);
+      expect(await calculator.recompute(id)).toBe("computed");
+    }
+
+    expect(await indexOf(summed)).toEqual({ 1: 1, 2: 0, 3: 0, 4: 0 });
+    expect(await indexOf(averaged)).toEqual({ 1: 0.5, 2: null, 3: null, 4: null });
+  });
+
+  it("weighs a category option by its current weight, retired options included, and an unknown option as no value", async () => {
+    const id = await phenomenon(of("sum", "weapon"), { characteristics: [weapon] });
+    await file(id, [
+      [1, { weapon: "gun" }],
+      [1, { weapon: "knife" }],
+      [2, { weapon: "fists" }],
+      [3, { weapon: "spoon" }],
+      [3, {}],
+    ]);
+
+    expect(await calculator.recompute(id)).toBe("computed");
+    expect(await indexOf(id)).toEqual({ 1: 7, 2: 1, 3: 0, 4: 0 });
+
+    // Reweighing an option changes what its past reports count for.
+    const reweighed = { ...weapon, options: weapon.options.map((option) => (option.key === "knife" ? { ...option, weight: 3 } : option)) };
+    await db.updateTable("phenomenon").set({ characteristics: JSON.stringify([reweighed]) }).where("id", "=", id).execute();
+    await calculator.recompute(id);
+    expect(await indexOf(id)).toEqual({ 1: 8, 2: 1, 3: 0, 4: 0 });
+  });
+
+  it("takes the minimum and the maximum of a number, NULL where there are no reports", async () => {
+    const smallest = await phenomenon(of("min", "victims"));
+    const largest = await phenomenon(of("max", "victims"));
+    for (const id of [smallest, largest]) {
+      await file(id, [
+        [1, { victims: 4 }],
+        [1, { victims: 2 }],
+        [1, { victims: 7 }],
+        [4, { victims: 1 }],
+      ]);
+      expect(await calculator.recompute(id)).toBe("computed");
+    }
+
+    expect(await indexOf(smallest)).toEqual({ 1: 2, 2: null, 3: null, 4: 1 });
+    expect(await indexOf(largest)).toEqual({ 1: 7, 2: null, 3: null, 4: 1 });
+  });
+
+  it("evaluates a tree of every operator: ((sum - count) * 10 + 1) / population", async () => {
+    const id = await phenomenon(
+      operation(
+        "divide",
+        operation("add", operation("multiply", operation("subtract", of("sum", "victims"), count), number(10)), number(1)),
+        population,
+      ),
+      { characteristics: [victims] },
+    );
+    await file(id, [
+      [1, { victims: 2 }],
+      [1, { victims: 3 }],
+    ]);
+
+    expect(await calculator.recompute(id)).toBe("computed");
+    // Centro: ((5 - 2) * 10 + 1) / 100. Norte and Oeste: 1 over their population. Vacío has none.
+    expect(await indexOf(id)).toEqual({ 1: 0.31, 2: 0.02, 3: null, 4: 0.05 });
   });
 
   it("gives no index where the function divides by a population of 0", async () => {
