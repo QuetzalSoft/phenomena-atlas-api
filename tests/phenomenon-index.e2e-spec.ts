@@ -2,7 +2,6 @@ import { type Kysely, sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase, type Database } from "../src/libs/db/database.js";
 import { TransactionManager } from "../src/libs/db/transaction-manager.js";
-import { recomputeDueIndexes } from "../src/modules/phenomenon/commands/recompute-due-indexes/recompute-due-indexes.js";
 import { PhenomenonIndexCalculator, phenomenonIndexLockSpace } from "../src/modules/phenomenon/database/phenomenon-index.calculator.js";
 import type { WeightingExpression } from "../src/modules/phenomenon/domain/weighting-expression.js";
 import { createIsolatedDatabase } from "./support/database.js";
@@ -56,7 +55,7 @@ describe("computing a phenomenon's index", () => {
         [1, { victims: 2 }],
         [1, { victims: 3 }],
       ]);
-      expect(await calculator.recompute(id, { wait: true })).toBe("computed");
+      expect(await calculator.recompute(id)).toBe("computed");
     }
 
     expect(await indexOf(counted)).toEqual({ 1: 2, 2: 0, 3: 0, 4: 0 });
@@ -72,7 +71,7 @@ describe("computing a phenomenon's index", () => {
       [3, {}],
     ]);
 
-    await calculator.recompute(id, { wait: true });
+    await calculator.recompute(id);
 
     expect(await indexOf(id)).toEqual({ 1: 0.02, 2: 0, 3: null, 4: 0 });
   });
@@ -82,7 +81,7 @@ describe("computing a phenomenon's index", () => {
 
     const startedAt = await transactions.run(async () => {
       const { rows } = await sql<{ now: Date }>`SELECT now()`.execute(transactions.connection);
-      await calculator.recompute(id, { wait: true });
+      await calculator.recompute(id);
       return rows[0]?.now;
     });
 
@@ -92,10 +91,10 @@ describe("computing a phenomenon's index", () => {
   it("replaces the previous values when it computes again", async () => {
     const id = await phenomenon(count);
     await file(id, [[1, {}]]);
-    await calculator.recompute(id, { wait: true });
+    await calculator.recompute(id);
     await file(id, [[2, {}]]);
 
-    await calculator.recompute(id, { wait: true });
+    await calculator.recompute(id);
 
     expect(await indexOf(id)).toEqual({ 1: 1, 2: 1, 3: 0, 4: 0 });
     // One row per current region: nothing left over from the first computation.
@@ -112,14 +111,14 @@ describe("computing a phenomenon's index", () => {
       const id = await phenomenon(count, { status });
       await file(id, [[1, {}]]);
 
-      expect(await calculator.recompute(id, { wait: true })).toBe("skipped");
+      expect(await calculator.recompute(id)).toBe("skipped");
 
       expect(await computationOf(id)).toBeUndefined();
       expect(await indexOf(id)).toEqual({});
     }
   });
 
-  it("gives up without writing when told not to wait and another connection holds the phenomenon's lock", async () => {
+  it("waits while another connection holds the phenomenon's lock, then computes", async () => {
     const id = await phenomenon(count);
     let release = () => {};
     const released = new Promise<void>((resolve) => (release = resolve));
@@ -131,27 +130,31 @@ describe("computing a phenomenon's index", () => {
       await released;
     });
 
+    let computing: Promise<"computed" | "skipped"> | undefined;
     try {
       await isLocked;
-      expect(await calculator.recompute(id, { wait: false })).toBe("skipped");
+      computing = calculator.recompute(id);
+      let settled = false;
+      void computing.then(() => (settled = true));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(settled).toBe(false);
       expect(await computationOf(id)).toBeUndefined();
-      expect(await indexOf(id)).toEqual({});
     } finally {
       release();
       await holder;
     }
-    expect(await calculator.recompute(id, { wait: false })).toBe("computed");
+    expect(await computing).toBe("computed");
   });
 
   it("lets other connections see the previous values, complete, until the new computation commits", async () => {
     const id = await phenomenon(count);
     await file(id, [[1, {}]]);
-    await calculator.recompute(id, { wait: true });
+    await calculator.recompute(id);
     const previous = { 1: 1, 2: 0, 3: 0, 4: 0 };
 
     await transactions.run(async () => {
       await file(id, [[2, {}]], transactions.connection);
-      await calculator.recompute(id, { wait: true });
+      await calculator.recompute(id);
       expect(await indexOf(id, transactions.connection)).toEqual({ 1: 1, 2: 1, 3: 0, 4: 0 });
 
       expect(await indexOf(id, other)).toEqual(previous);
@@ -163,13 +166,13 @@ describe("computing a phenomenon's index", () => {
   it("keeps the previous computation when the new one fails part way", async () => {
     const id = await phenomenon(of("sum", "victims"));
     await file(id, [[1, { victims: 4 }]]);
-    await calculator.recompute(id, { wait: true });
+    await calculator.recompute(id);
     const previous = await computationOf(id);
 
     // A value the database cannot read as a number makes the INSERT fail, after the old
     // values were deleted and the computation row was rewritten.
     await file(id, [[1, { victims: "many" }]]);
-    await expect(calculator.recompute(id, { wait: true })).rejects.toThrow(/double precision/);
+    await expect(calculator.recompute(id)).rejects.toThrow(/double precision/);
 
     expect(await indexOf(id)).toEqual({ 1: 4, 2: 0, 3: 0, 4: 0 });
     expect(await computationOf(id)).toEqual(previous);
@@ -185,7 +188,7 @@ describe("computing a phenomenon's index", () => {
       [4, {}],
       [4, {}],
     ]);
-    await calculator.recompute(id, { wait: true });
+    await calculator.recompute(id);
     expect(await indexOf(id)).toEqual({ 1: 2, 2: 0, 3: 0, 4: 3 });
 
     // Version 2 merges Oeste into Centro: Centro grows west over Oeste's last shape, and
@@ -200,7 +203,7 @@ describe("computing a phenomenon's index", () => {
       `.execute(transaction);
     });
 
-    await calculator.recompute(id, { wait: true });
+    await calculator.recompute(id);
 
     expect(await indexOf(id)).toEqual({ 1: 5, 2: 0, 3: 0 });
     expect(await computationOf(id)).toMatchObject({ partition_version: 2 });
@@ -218,32 +221,29 @@ describe("computing a phenomenon's index before any partition exists", () => {
     await db.destroy();
   });
 
-  it("leaves a published phenomenon without a computation, so that it is due once a partition exists", async () => {
+  it("leaves a published phenomenon without a computation, so that it is outdated once a partition exists", async () => {
     const id = await insertPhenomenon(db, count);
 
-    expect(await new PhenomenonIndexCalculator(new TransactionManager(db)).recompute(id, { wait: true })).toBe("skipped");
+    expect(await new PhenomenonIndexCalculator(new TransactionManager(db)).recompute(id)).toBe("skipped");
 
     expect(await db.selectFrom("phenomenon_index_computation").selectAll().execute()).toEqual([]);
     expect(await db.selectFrom("phenomenon_index").selectAll().execute()).toEqual([]);
   });
 
   // Last: it loads the partition.
-  it("finds nothing due, and a tick does and logs nothing, until a partition is loaded", async () => {
+  it("finds nothing outdated until a partition is loaded, then every published phenomenon never computed", async () => {
     const id = await insertPhenomenon(db, count);
     const calculator = new PhenomenonIndexCalculator(new TransactionManager(db));
-    const logged: string[] = [];
-    const logger = { log: (message: string) => logged.push(message), error: (message: string) => logged.push(message) };
 
-    expect(await calculator.findDue()).toEqual([]);
-    expect(await recomputeDueIndexes(calculator, { logger })).toEqual({ computed: 0, skipped: 0, failed: 0 });
-    expect(logged).toEqual([]);
+    expect(await calculator.findOutdated()).toEqual([]);
 
     await seedPartition(db);
 
     // This one and the one the test above left without a computation.
-    expect(await calculator.findDue()).toHaveLength(2);
-    expect(await calculator.findDue()).toContain(id);
-    expect(await recomputeDueIndexes(calculator, { logger })).toEqual({ computed: 2, skipped: 0, failed: 0 });
+    expect(await calculator.findOutdated()).toHaveLength(2);
+    expect(await calculator.findOutdated()).toContain(id);
+    expect(await calculator.recompute(id)).toBe("computed");
     expect(await computationIn(db, id)).toBeDefined();
+    expect(await calculator.findOutdated()).not.toContain(id);
   });
 });

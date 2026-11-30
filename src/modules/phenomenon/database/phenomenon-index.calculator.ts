@@ -30,14 +30,11 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
   }
 
   /**
-   * The published phenomena that are due: never computed, their refresh interval elapsed
-   * since the last computation started, their revision changed, or the partition changed.
-   * Never computed first, then the most overdue, then by id. Time is Postgres's.
-   *
-   * None while there is no partition: there is no map to compute, and recompute would skip
-   * every one of them. Those never computed are due at the first tick after one is loaded.
+   * The published phenomena whose index is missing or was computed from another revision or
+   * partition version, by id. None while there is no partition, as there is no map to compute.
+   * A safety net: every change that outdates an index also queues its computation.
    */
-  async findDue(): Promise<number[]> {
+  async findOutdated(): Promise<number[]> {
     const { rows } = await sql<{ id: number }>`
       SELECT phenomenon.id
       FROM phenomenon
@@ -46,14 +43,10 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
         AND EXISTS (SELECT 1 FROM partition_version)
         AND (
           computation.phenomenon_id IS NULL
-          OR computation.computed_at + make_interval(mins => phenomenon.refresh_interval_minutes) <= now()
           OR computation.phenomenon_revision <> phenomenon.revision
           OR computation.partition_version <> (SELECT max(number) FROM partition_version)
         )
-      ORDER BY
-        computation.phenomenon_id IS NULL DESC,
-        computation.computed_at + make_interval(mins => phenomenon.refresh_interval_minutes),
-        phenomenon.id
+      ORDER BY phenomenon.id
     `.execute(this.db);
     return rows.map((row) => row.id);
   }
@@ -63,20 +56,17 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
    * the open transaction or in one of its own. Readers see the previous computation complete
    * until it commits, and a failure leaves the previous one in place.
    *
-   * With `wait`, it waits for a computation of the same phenomenon that is under way;
-   * without it, it gives up at once. Either way, a phenomenon that is not published is left
-   * alone, and so is every phenomenon while there is no partition: with no regions there is
-   * no map to compute, and a phenomenon left without a computation is due as soon as one
-   * exists. Resolves to whether it computed.
+   * Waits for a computation of the same phenomenon that is under way, so that it computes from
+   * whatever that one could not see. A phenomenon that is not published is left alone, and so
+   * is every phenomenon while there is no partition: with no regions there is no map to
+   * compute. Resolves to whether it computed.
    */
-  recompute(phenomenonId: number, { wait }: { wait: boolean }): Promise<"computed" | "skipped"> {
+  recompute(phenomenonId: number): Promise<"computed" | "skipped"> {
     return this.transactions.run(async () => {
-      if (!(await this.lock(phenomenonId, wait))) {
-        return "skipped";
-      }
+      await sql`SELECT pg_advisory_xact_lock(${phenomenonIndexLockSpace}::integer, ${phenomenonId}::integer)`.execute(this.db);
 
-      // Not locked for share: whoever publishes holds the row for update and then waits for
-      // this lock, so taking the row here would deadlock with them.
+      // Not locked for share, so that an admin's change is never held up by a computation. One
+      // that commits meanwhile queues another computation, which waits for this one.
       const phenomenon = await this.db
         .selectFrom("phenomenon")
         .select(["status", "revision", "characteristics", "weighting_function"])
@@ -88,8 +78,8 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
 
       // The partition's lock is not taken, so a partition saved between this read and the
       // insert below leaves the computation recording the version before the one it used. It
-      // corrects itself: the recorded version no longer matches the latest, so the phenomenon
-      // is due again at the next tick.
+      // corrects itself: saving the partition queues another computation of every published
+      // phenomenon, which waits for this one.
       const { version } = await this.db
         .selectFrom("partition_version")
         .select((eb) => eb.fn.max("number").as("version"))
@@ -166,17 +156,5 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
 
       return "computed";
     });
-  }
-
-  /** The phenomenon's transaction-level lock, waited for or only tried. Whether it was taken. */
-  private async lock(phenomenonId: number, wait: boolean): Promise<boolean> {
-    if (wait) {
-      await sql`SELECT pg_advisory_xact_lock(${phenomenonIndexLockSpace}::integer, ${phenomenonId}::integer)`.execute(this.db);
-      return true;
-    }
-    const { rows } = await sql<{ locked: boolean }>`
-      SELECT pg_try_advisory_xact_lock(${phenomenonIndexLockSpace}::integer, ${phenomenonId}::integer) AS locked
-    `.execute(this.db);
-    return rows[0]?.locked === true;
   }
 }

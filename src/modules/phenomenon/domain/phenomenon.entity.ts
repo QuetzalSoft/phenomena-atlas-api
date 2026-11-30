@@ -75,6 +75,10 @@ export class Phenomenon {
     return this.props.status;
   }
 
+  get refreshIntervalMinutes(): number {
+    return this.props.refreshIntervalMinutes;
+  }
+
   toProps(): PhenomenonProps {
     return { ...this.props };
   }
