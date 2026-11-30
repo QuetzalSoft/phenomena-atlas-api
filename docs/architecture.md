@@ -8,7 +8,7 @@ This document describes the target. Only part of it is built so far: the health 
 contract edge, access token checks in `src/libs/auth/`, the persistence plumbing in
 `src/libs/db/`, the `account` module with authorization, the `region` module with the
 versioned region partition and its loader, the `phenomenon` module with the phenomenon index
-and its recomputation, on publishing and on a tick, and the
+and its recomputation as background jobs on pg-boss (`src/libs/jobs/`), and the
 `incident-report` module, which reads phenomena and regions through their `*.public.ts`. Events, the `ddd/` base classes
 and `dependency-cruiser` arrive when a module needs them.
 
@@ -99,8 +99,6 @@ src/
   migrate.ts                scripts run without NestJS (see Application layer)
   set-role.ts
   load-regions.ts
-  recompute-due-indexes.ts  the index tick, run locally
-  recompute-due-indexes.handler.ts   the index tick, as a Lambda function
   app.module.ts
   configs/
   libs/
@@ -108,6 +106,7 @@ src/
     auth/                   access token verifier, BearerAuth handler
     application/            request context and its interceptor
     db/                     Kysely provider, transaction manager, migrator, repository base class
+    jobs/                   pg-boss: the job queue that writes in the open transaction
     ddd/                    Entity, AggregateRoot, ValueObject, DomainEvent, Command, Query
     exceptions/             base error class and generic errors
     ports/                  ports shared across modules
@@ -118,9 +117,8 @@ src/
           create-phenomenon.http.controller.ts
           create-phenomenon.command.ts
           create-phenomenon.service.ts
-        recompute-due-indexes/
-          recompute-due-indexes.ts         the index tick, a plain function
-          recompute-due-indexes.lambda.ts  createHandler, for the Lambda entry point
+        recompute-index/
+          phenomenon-index.jobs.ts  the index queues, their workers and the reconciliation
       queries/
         find-phenomena/
           find-phenomena.http.controller.ts
@@ -165,7 +163,7 @@ There is one exception, recorded in ADR 0016 in the system repository. The pheno
 calculator in the `phenomenon` module reads the incident report tables and the region tables
 (`incident_report`, `region`, `region_state` and `partition_version`) directly in SQL,
 because ADR 0012 requires evaluating the weighting function in SQL. One `INSERT ... SELECT`
-reads the reports and the current regions, and `findDue` and each computation read the
+reads the reports and the current regions, and `findOutdated` and each computation read the
 latest partition version. It only reads them, and never writes to them.
 
 Add a module for a real boundary in the domain, not for every table.
@@ -199,25 +197,37 @@ values, and only infrastructure knows about PostGIS column types.
 - Declare a port where a real seam exists, such as a repository or a third-party service.
   Depending on a concrete class is fine when nothing would ever replace it.
 - Work that runs outside a request is a plain function over ports, with no NestJS, so a
-  script in `src/` can build the pieces by hand and call it. `set-role-by-operator.ts` is one;
-  the index tick, `recompute-due-indexes.ts`, is another.
+  script in `src/` can build the pieces by hand and call it. `set-role-by-operator.ts` is one.
+- Work that runs in the background is a pg-boss job (ADR 0018 in the system repository).
 
-**The index tick** (ADR 0017 in the system repository) asks the calculator which phenomena
-are due and computes them one at a time, most overdue first, each in its own transaction and
-without waiting for a lock: a phenomenon whose computation is under way elsewhere counts as
-skipped. A failure is logged with the phenomenon's id and the tick moves on; the phenomenon
-stays due. A tick logs a summary only when something was due, and finds nothing due while no
-partition exists, so an idle tick writes nothing. It has two entry points:
+**Background jobs.** `JobsModule` (`src/libs/jobs/`) starts one pg-boss with the application
+and stops it gracefully on shutdown, before the database pool closes. `JobQueue` passes the
+transaction open in the call chain to every send, schedule and publish, so a job, a schedule
+or an event exists only if the change that made it commits. pg-boss lives in the `pgboss`
+schema, which only our migrations change: it starts with `migrate: false` and refuses to run
+on a schema of another version. `JOB_WORKERS=false` makes a process that queues jobs but works
+none and sends no scheduled ones; the end-to-end app runs that way, so a spec can check what
+was queued.
 
-- `src/recompute-due-indexes.ts`, for local runs: `bun run index:recompute-due` runs one tick,
-  `--every <seconds>` repeats until Ctrl+C or SIGTERM, which lets the tick under way finish
-  and then closes the database.
-- `src/recompute-due-indexes.handler.ts`, for Lambda. It creates the database when the module
-  loads, so that the connection outlives an invocation, with a pool of one connection, since
-  an instance handles one invocation at a time. Each invocation gets a deadline of the time
-  left minus `INDEX_TICK_MARGIN_SECONDS` (60 when unset): the tick starts nothing past it, and
-  what is left stays due for the next tick. The logic is `createHandler(db)` in
-  `recompute-due-indexes.lambda.ts`, so that tests can call it without `DATABASE_URL`.
+**The phenomenon index jobs** (`PhenomenonIndexJobs`):
+
+- Queue `phenomenon-index`, one job per computation, the phenomenon's id as its singleton key.
+  Its `stately` policy keeps at most one job waiting and one running per phenomenon, so a
+  burst of edits queues one computation. A failure is retried 3 times, from 30 seconds and
+  doubling.
+- One pg-boss schedule per published phenomenon, keyed by its id, with the rule
+  `FREQ=MINUTELY;INTERVAL=<refresh interval>` from one interval after it was written
+  (`refresh-schedule.ts`). `missed: "once"` sends one job for the occurrences missed while no
+  process ran.
+- Publishing writes the schedule and queues a computation; archiving removes the schedule.
+  Editing a published phenomenon queues a computation, and writes the schedule again when the
+  interval changed. All of it happens in the command's transaction.
+- The `region` module publishes `partition-version-saved` (`region.public.ts`) in the
+  transaction that saves a version. Queue `phenomenon-index-fan-out` is subscribed to it, and
+  its worker queues a computation of every published phenomenon.
+- On start, a process that works jobs reconciles the schedules with the published phenomena,
+  touching only those that differ, and queues every index that is missing or outdated. It is
+  a safety net, and what computes the phenomena published before the first partition.
 
 ## Interface layer: the contract at the edge
 
@@ -325,12 +335,11 @@ contract declares them.
     division is an integer division.
   - `PhenomenonIndexCalculator.recompute` runs in the open transaction or one of its own. It
     takes the phenomenon's transaction-level advisory lock,
-    `pg_advisory_xact_lock(phenomenonIndexLockSpace, id)`, or `pg_try_advisory_xact_lock` when
-    told not to wait. Postgres keeps two-integer keys apart from the one-integer keys, so this
-    lock never collides with the partition's `partitionLockKey`, whatever the ids.
-  - It does not lock the phenomenon's row. Publishing holds that row for update and then
-    waits for this lock, so a computation that took the row while holding the lock would
-    deadlock with it.
+    `pg_advisory_xact_lock(phenomenonIndexLockSpace, id)`, and waits for it. Postgres keeps
+    two-integer keys apart from the one-integer keys, so this lock never collides with the
+    partition's `partitionLockKey`, whatever the ids.
+  - It does not lock the phenomenon's row, so a computation never holds up an admin's change.
+    A change that commits meanwhile queues another computation, which waits for this one.
   - It skips a phenomenon that is not published, or a database with no partition, and writes
     nothing.
   - It deletes the phenomenon's values, upserts its row in `phenomenon_index_computation` with
@@ -338,7 +347,7 @@ contract declares them.
     region's value with one `INSERT ... SELECT`.
   - It does not take the partition's lock. A partition saved between reading the latest
     version and the `INSERT` leaves the computation recording the version before the one it
-    used, and the phenomenon is due again at the next tick.
+    used. Saving the partition queues another computation, which corrects it.
 
 ## Errors
 
@@ -372,8 +381,10 @@ base class calls with `emitAsync` so the transaction waits for its handlers.
 The default swallows handler errors, so a failing handler would still let the transaction
 commit.
 
-Integration events and a transactional outbox are not part of this design. Add them when an
-out-of-process consumer exists.
+An event whose handling should happen after the commit and survive a crash, such as
+`partition-version-saved`, goes through pg-boss instead: `JobQueue.publish` writes it in the
+transaction, and pg-boss delivers it as a job to every queue subscribed to it. See Background
+jobs.
 
 ## Testing and conformance
 
@@ -433,7 +444,7 @@ Two things to get right:
 | Aggregates publish their own events through `EventEmitter2` | Aggregates collect events, repositories publish them | Keeps the framework out of the domain |
 | `nestjs-request-context` | Node's `AsyncLocalStorage` | One dependency fewer on NestJS major versions |
 | Transaction stored on the request context | Its own `AsyncLocalStorage`, scoped to `run` | Works outside a request, and cannot leak into the next one |
-| CLI, message and GraphQL controllers | HTTP only | No such consumer exists, and the slice layout leaves room for one. The entry points that are not HTTP, the scripts (`migrate`, `set-role`, `load-regions`, `index:recompute-due`) and the Lambda handler, call plain functions, not controllers |
+| CLI, message and GraphQL controllers | HTTP only | No such consumer exists, and the slice layout leaves room for one. The entry points that are not HTTP, the scripts (`migrate`, `set-role`, `load-regions`) and the job workers, call plain functions or services, not controllers |
 | Route versioning such as `v2/users` | Expand/contract with semver | `docs/release.md` in the system repository |
 | Gherkin and `jest-cucumber` | End-to-end specs named by behavior | No non-developer reads the specs today |
 | NestJS 9 | Current NestJS | Follow the pattern, not the version pins |
@@ -444,21 +455,7 @@ Two things to get right:
 
 > TODO: hosting and environments. Tracked in `docs/architecture.md` in the system repository.
 
-> TODO(hosting): the index tick's Lambda handler connects with `DATABASE_URL`, like the rest
-> of the API. ADR 0017 in the system repository has it connect to RDS with IAM
-> authentication instead, which waits for the AWS environment. The `TODO(hosting)` in
-> `src/recompute-due-indexes.handler.ts` marks the place.
-
-**What the index tick needs from the hosting work.** None of it exists yet. ADR 0017 in the
-system repository explains each setting and the cost traps to avoid.
-
-- An EventBridge Scheduler schedule, `rate(1 minute)`, with the flexible time window off and a
-  retry policy of 0 retries, invoking the function below.
-- An IAM role for the schedule, allowed `lambda:InvokeFunction` on that function.
-- A Lambda function running the `handler` export of `dist/recompute-due-indexes.handler.js`:
-  arm64, 512 MB, a 5-minute timeout, reserved concurrency 1, and asynchronous invocation with
-  a maximum event age of 60 seconds and 0 retries. It runs in the VPC, in subnets that reach
-  RDS, with `DATABASE_URL` set, and `INDEX_TICK_MARGIN_SECONDS` only to change the default.
-  How its package is built is part of the hosting work.
-- An execution role for the function, allowed to run in the VPC and to write CloudWatch Logs.
-- A security group for the function, which the RDS security group allows on port 5432.
+**What the background jobs need from the hosting work.** A process that runs all the time
+with `JOB_WORKERS` on, which may be the API itself: pg-boss polls its queues every few
+seconds and sends scheduled jobs from a clock in the process (ADR 0018 in the system
+repository). No other infrastructure.
