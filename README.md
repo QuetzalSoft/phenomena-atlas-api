@@ -13,8 +13,10 @@ Changes made in the Keycloak admin console are lost when the container is
 recreated, so persist any realm change in the JSON file.
 
 Self-service registration is enabled (`registrationAllowed`), so the login
-page shows a "Register" link. Email verification (`verifyEmail`) is disabled
-for local development because it requires an SMTP server.
+page shows a "Register" link. Email verification (`verifyEmail`) is on: a new
+account, and an account whose email changed, must follow the link in the
+verification mail before signing in. Locally that mail lands in Mailpit (see
+"Email" below).
 
 ### Editing account details
 
@@ -32,3 +34,36 @@ Keycloak. The API does not start without these settings.
 
 If you already have a local `.env`, add them, then recreate Keycloak (see above)
 so the realm has the new client.
+
+### Email
+
+Keycloak and the API send mail over SMTP. Locally, and in the tests, it goes to
+[Mailpit](https://mailpit.axllent.org), which `docker compose up` starts and
+which catches every message: open http://localhost:8025 to read the
+verification and password reset mails Keycloak sends, and the notifications the
+API sends. Nothing reaches a real inbox. Deployments use Resend. See
+`docs/adr/0019-email-over-smtp.md` in the root repository.
+
+Both read the same `SMTP_*` variables, listed in `.env.example`. Keycloak's
+realm file defaults them to the `mailpit` service, so locally only the API needs
+them, pointing at `localhost`. A deployment sets them on both to Resend:
+
+    SMTP_HOST=smtp.resend.com
+    SMTP_PORT=465
+    SMTP_SSL=true
+    SMTP_USER=resend
+    SMTP_PASSWORD=<a Resend API key with sending access>
+    SMTP_FROM=<an address on the domain verified in Resend>
+    SMTP_FROM_NAME=Phenomena Atlas
+
+Keycloak also needs `SMTP_AUTH=true` when a user and password are set. The API
+does not start without `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM`.
+
+The API never sends mail inside a request. A use case posts it to the `Mailbox`
+(`src/libs/mail/`), which queues it as a job in the pg-boss queue `mail`, in the
+same transaction as the change; a worker sends it and retries a failure. Today
+it tells people when an admin changes their account details, at their new
+address and, if the email changed, at the previous one too.
+
+If you already have a local `.env`, add the `SMTP_*` lines from `.env.example`,
+then recreate Keycloak (see above) so the realm has its SMTP settings.

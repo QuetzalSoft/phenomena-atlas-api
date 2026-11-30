@@ -62,7 +62,7 @@ is not installed, and under Bun Testcontainers hangs, so the test setup refuses 
 
 ```sh
 bun install
-docker compose up -d --wait            # PostGIS on :5432, Keycloak on :8080
+docker compose up -d --wait            # PostGIS on :5432, Keycloak on :8080, Mailpit on :8025
 bun run build && bun run migrate       # apply pending migrations; `migrate down` reverts one
 bun run set-role 00000000-0000-4000-8000-000000000001 admin   # make the realm's `admin` user an admin
 bun run load-regions # load version 1 of the region partition; see below
@@ -71,7 +71,7 @@ bun run jobs:dashboard  # pg-boss's dashboard of queues, jobs and schedules on :
 bun run build && bun run start
 bun run typecheck
 bun run lint
-bun run test         # specs against PostGIS and Keycloak from Testcontainers, response validation on
+bun run test         # specs against PostGIS, Keycloak and Mailpit from Testcontainers, response validation on
 ```
 
 Keycloak's realm comes from `keycloak/phenomena-atlas-realm.json`, imported when the
@@ -97,7 +97,13 @@ pg-boss's schema is installed by `bun run migrate`, never by pg-boss, which star
 changes its schema version (`pgboss.schema` in its `package.json`) needs a new migration that
 runs `getMigrationPlans("pgboss", <previous version>)`, frozen in `database/pg-boss/` like
 `12.40.0-install.sql`; without it the API refuses to start, and so do the tests.
-`JOB_WORKERS=false` runs the API without working jobs. `bun run jobs:dashboard` serves
+`JOB_WORKERS=false` runs the API without working jobs, which includes sending mail.
+
+Mail goes over SMTP: to Mailpit locally and in the tests (its inbox is http://localhost:8025),
+to Resend in deployments (ADR 0019 in the system repository). Keycloak and the API read the
+same `SMTP_*` variables; the README's "Email" section lists them. The realm has `verifyEmail`
+on, so a test that changes someone's email confirms it (`confirmEmail` in
+`tests/support/keycloak.ts`) before signing them in again. `bun run jobs:dashboard` serves
 `@pg-boss/dashboard` on http://localhost:3100, over `DATABASE_URL`; it can also retry and
 cancel jobs, so add `PGBOSS_DASHBOARD_READ_ONLY=true` to only look.
 
@@ -122,7 +128,7 @@ from `develop` or `hotfix/*`. Organisation admins can bypass all of it, includin
 pushing straight to `main`; that is an escape hatch, not a route.
 
 Both branches also require the `test` check (`.github/workflows/test.yml`): typecheck,
-lint, build and the full suite, PostGIS and Keycloak included. It runs on every pull
+lint, build and the full suite, PostGIS, Keycloak and Mailpit included. It runs on every pull
 request with no paths filter, because a required check that never reports blocks the
 merge. Installing needs the contract package, which is private: this repository has read
 access to it under the package's "Manage Actions access" settings, and losing that access

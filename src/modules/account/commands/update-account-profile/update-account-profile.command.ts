@@ -8,6 +8,8 @@ export class UpdateAccountProfileCommand extends Command<Result<Account, Account
   constructor(
     readonly accountId: string,
     readonly edit: ProfileEdit,
+    /** The admin making the change. */
+    readonly editedBy: Account,
   ) {
     super();
   }
