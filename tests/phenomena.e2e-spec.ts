@@ -81,7 +81,11 @@ describe("phenomena", () => {
         .expect(200)
     ).body as Phenomenon;
 
-  const update = (phenomenon: Phenomenon, body: Definition & { refreshIntervalMinutes?: number }, token = admin) =>
+  const update = (
+    phenomenon: Phenomenon,
+    body: Definition & { refreshIntervalMinutes?: number; previousIndexWeightPercent?: number | null },
+    token = admin,
+  ) =>
     http()
       .put(`/phenomena/${phenomenon.id}`)
       .auth(token, { type: "bearer" })
@@ -97,8 +101,8 @@ describe("phenomena", () => {
       expect(read.body).toEqual(created);
     });
 
-    it("starts with a refresh interval of 60 minutes", async () => {
-      expect(await create()).toMatchObject({ refreshIntervalMinutes: 60 });
+    it("starts with a refresh interval of 60 minutes and an index that is not smoothed", async () => {
+      expect(await create()).toMatchObject({ refreshIntervalMinutes: 60, previousIndexWeightPercent: null });
     });
 
     it("keeps a half-built function in a draft", async () => {
@@ -239,6 +243,35 @@ describe("phenomena", () => {
           code: "invalid_request",
           details: { errors: [expect.objectContaining({ path: "/body/refreshIntervalMinutes" })] },
         });
+      }
+
+      const read = await http().get(`/phenomena/${created.id}`).auth(admin, { type: "bearer" }).expect(200);
+      expect(read.body).toEqual(created);
+    });
+
+    it("saves a smoothing weight, keeps it when a change leaves it out, and stops smoothing on null", async () => {
+      const created = await create();
+      const smoothed = (await update(created, { ...definition(), previousIndexWeightPercent: 70 }).expect(200)).body as Phenomenon;
+      expect(smoothed).toMatchObject({ previousIndexWeightPercent: 70, refreshIntervalMinutes: 60, revision: 2 });
+
+      const renamed = (await update(smoothed, definition({ name: "Renamed only" })).expect(200)).body as Phenomenon;
+      expect(renamed).toMatchObject({ name: "Renamed only", previousIndexWeightPercent: 70, revision: 3 });
+
+      const stopped = await update(renamed, { ...definition(), previousIndexWeightPercent: null }).expect(200);
+      expect(stopped.body).toMatchObject({ previousIndexWeightPercent: null, revision: 4 });
+
+      const read = await http().get(`/phenomena/${created.id}`).auth(admin, { type: "bearer" }).expect(200);
+      expect(read.body).toMatchObject({ previousIndexWeightPercent: null, revision: 4 });
+    });
+
+    it("refuses a smoothing weight under 1 or over 99 percent, changing nothing", async () => {
+      const created = await create();
+      for (const previousIndexWeightPercent of [0, 100, 50.5]) {
+        const response = await update(created, { ...definition({ name: "Not saved" }), previousIndexWeightPercent }).expect(400);
+        // A fraction can break more than one rule of the nullable schema, so only the path is checked.
+        const body = response.body as { code: string; details: { errors: { path: string }[] } };
+        expect(body.code).toBe("invalid_request");
+        expect(body.details.errors.map((error) => error.path)).toContain("/body/previousIndexWeightPercent");
       }
 
       const read = await http().get(`/phenomena/${created.id}`).auth(admin, { type: "bearer" }).expect(200);

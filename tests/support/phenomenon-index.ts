@@ -71,7 +71,10 @@ export const operation = (operator: WeightingOperator, left: WeightingExpression
   right,
 });
 
-/** A phenomenon with those characteristics, `victims` alone by default, in a category, by its id. */
+/**
+ * A phenomenon with those characteristics, `victims` alone by default, in a category, by its
+ * id. Not smoothed unless a weight is given.
+ */
 export async function insertPhenomenon(
   db: Kysely<Database>,
   weightingFunction: WeightingExpression,
@@ -79,7 +82,13 @@ export async function insertPhenomenon(
     status = "published",
     revision = 2,
     characteristics = [victims],
-  }: { status?: "draft" | "published" | "archived"; revision?: number; characteristics?: Characteristic[] } = {},
+    previousIndexWeightPercent = null,
+  }: {
+    status?: "draft" | "published" | "archived";
+    revision?: number;
+    characteristics?: Characteristic[];
+    previousIndexWeightPercent?: number | null;
+  } = {},
 ): Promise<number> {
   const categoryId = await testCategory(db);
   const { id } = await db
@@ -93,6 +102,7 @@ export async function insertPhenomenon(
       revision,
       refresh_interval_minutes: 60,
       category_id: categoryId,
+      previous_index_weight_percent: previousIndexWeightPercent,
     })
     .returning("id")
     .executeTakeFirstOrThrow();

@@ -23,6 +23,7 @@ export class PhenomenonRepository implements PhenomenonRepositoryPort {
         weighting_function: JSON.stringify(phenomenon.weightingFunction),
         refresh_interval_minutes: phenomenon.refreshIntervalMinutes,
         category_id: phenomenon.categoryId,
+        previous_index_weight_percent: phenomenon.previousIndexWeightPercent,
       })
       .returning("id")
       .executeTakeFirstOrThrow();
@@ -46,6 +47,7 @@ export class PhenomenonRepository implements PhenomenonRepositoryPort {
         weighting_function: JSON.stringify(props.weightingFunction),
         refresh_interval_minutes: props.refreshIntervalMinutes,
         category_id: props.categoryId,
+        previous_index_weight_percent: props.previousIndexWeightPercent,
         revision: props.revision,
         updated_at: sql`now()`,
       })

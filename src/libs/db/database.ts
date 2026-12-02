@@ -67,7 +67,8 @@ export interface CategoryTable {
 
 /**
  * See database/migrations/20261115120000_create_phenomenon.ts,
- * 20261124120000_add_phenomenon_refresh_interval.ts and 20261202130000_create_category.ts.
+ * 20261124120000_add_phenomenon_refresh_interval.ts, 20261202130000_create_category.ts and
+ * 20261203120000_add_phenomenon_index_smoothing.ts.
  */
 export interface PhenomenonTable {
   id: ColumnType<number, never, never>;
@@ -82,17 +83,26 @@ export interface PhenomenonTable {
   refresh_interval_minutes: ColumnType<number, number, number | undefined>;
   /** NULL only for a draft, or a phenomenon saved before categories existed. */
   category_id: ColumnType<number | null, number | null | undefined, number | null>;
+  /** NULL: the index is not smoothed. */
+  previous_index_weight_percent: ColumnType<number | null, number | null | undefined, number | null | undefined>;
   created_at: ColumnType<Date, never, never>;
   updated_at: ColumnType<Date, never, Date | string>;
 }
 
-/** See database/migrations/20261124130000_create_phenomenon_index.ts. */
+/**
+ * See database/migrations/20261124130000_create_phenomenon_index.ts and
+ * 20261203120000_add_phenomenon_index_smoothing.ts.
+ */
 export interface PhenomenonIndexComputationTable {
   phenomenon_id: number;
   /** When the computation started. Written as now(), the start of its transaction. */
   computed_at: ColumnType<Date, Date | string, Date | string>;
   phenomenon_revision: number;
   partition_version: number;
+  /** The greatest id among the phenomenon's reports it read; NULL when there were none, or before ADR 0021. */
+  last_report_id: ColumnType<number | null, number | null | undefined, number | null | undefined>;
+  /** What it read of the weighting function and characteristics, hashed; NULL before ADR 0021. */
+  weighting_key: ColumnType<string | null, string | null | undefined, string | null | undefined>;
 }
 
 export interface PhenomenonIndexTable {
