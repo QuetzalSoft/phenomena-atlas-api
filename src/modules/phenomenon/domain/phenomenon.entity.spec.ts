@@ -33,9 +33,9 @@ const definition = (overrides: Partial<PhenomenonDefinition> = {}): PhenomenonDe
   ...overrides,
 });
 
-// Not the default, so that keeping it and resetting it to 60 cannot be confused.
+// Not the defaults, so that keeping them and resetting them cannot be confused.
 const saved = (status: PhenomenonStatus = "draft", overrides: Partial<PhenomenonDefinition> = {}, categoryId: number | null = 7) =>
-  Phenomenon.restore({ id: 1, status, revision: 3, refreshIntervalMinutes: 120, categoryId, ...definition(overrides) });
+  Phenomenon.restore({ id: 1, status, revision: 3, refreshIntervalMinutes: 120, previousIndexWeightPercent: 40, categoryId, ...definition(overrides) });
 
 const codeOf = (result: { isErr(): boolean; _unsafeUnwrapErr(): { code: string } }) => (result.isErr() ? result._unsafeUnwrapErr().code : "ok");
 const errorOf = <E>(result: { _unsafeUnwrapErr(): E }) => result._unsafeUnwrapErr();
@@ -45,8 +45,8 @@ describe("a new phenomenon", () => {
     expect(codeOf(Phenomenon.checkNew(definition()))).toBe("ok");
   });
 
-  it("starts with a refresh interval of 60 minutes", () => {
-    expect(Phenomenon.checkNew(definition())._unsafeUnwrap()).toMatchObject({ refreshIntervalMinutes: 60 });
+  it("starts with a refresh interval of 60 minutes and an index that is not smoothed", () => {
+    expect(Phenomenon.checkNew(definition())._unsafeUnwrap()).toMatchObject({ refreshIntervalMinutes: 60, previousIndexWeightPercent: null });
   });
 
   it("may start with no characteristics and a blank function", () => {
@@ -128,22 +128,34 @@ describe("redefining a phenomenon", () => {
     expect(codeOf(saved().redefine(definition(), 2))).toBe("phenomenon_revision_conflict");
   });
 
-  it("keeps the refresh interval when none is given", () => {
+  it("keeps the index settings when none is given", () => {
     const phenomenon = saved();
     expect(codeOf(phenomenon.redefine(definition(), 3))).toBe("ok");
-    expect(phenomenon.toProps()).toMatchObject({ refreshIntervalMinutes: 120, revision: 4 });
+    expect(phenomenon.toProps()).toMatchObject({ refreshIntervalMinutes: 120, previousIndexWeightPercent: 40, revision: 4 });
   });
 
-  it("changes the refresh interval when one is given, increasing the revision once", () => {
-    const phenomenon = saved();
-    expect(codeOf(phenomenon.redefine(definition(), 3, 15))).toBe("ok");
-    expect(phenomenon.toProps()).toMatchObject({ refreshIntervalMinutes: 15, revision: 4 });
+  it("changes the index settings that are given, keeping the others, increasing the revision once", () => {
+    const interval = saved();
+    expect(codeOf(interval.redefine(definition(), 3, { refreshIntervalMinutes: 15 }))).toBe("ok");
+    expect(interval.toProps()).toMatchObject({ refreshIntervalMinutes: 15, previousIndexWeightPercent: 40, revision: 4 });
+
+    const weight = saved();
+    expect(codeOf(weight.redefine(definition(), 3, { previousIndexWeightPercent: 75 }))).toBe("ok");
+    expect(weight.toProps()).toMatchObject({ refreshIntervalMinutes: 120, previousIndexWeightPercent: 75, revision: 4 });
   });
 
-  it("refuses a new refresh interval made against an older revision, keeping the current one", () => {
+  it("stops smoothing when the weight is null", () => {
     const phenomenon = saved();
-    expect(codeOf(phenomenon.redefine(definition(), 2, 15))).toBe("phenomenon_revision_conflict");
-    expect(phenomenon.toProps()).toMatchObject({ refreshIntervalMinutes: 120, revision: 3 });
+    expect(codeOf(phenomenon.redefine(definition(), 3, { previousIndexWeightPercent: null }))).toBe("ok");
+    expect(phenomenon.toProps()).toMatchObject({ previousIndexWeightPercent: null, revision: 4 });
+  });
+
+  it("refuses new index settings made against an older revision, keeping the current ones", () => {
+    const phenomenon = saved();
+    expect(codeOf(phenomenon.redefine(definition(), 2, { refreshIntervalMinutes: 15, previousIndexWeightPercent: 75 }))).toBe(
+      "phenomenon_revision_conflict",
+    );
+    expect(phenomenon.toProps()).toMatchObject({ refreshIntervalMinutes: 120, previousIndexWeightPercent: 40, revision: 3 });
   });
 
   it("refuses to remove a saved characteristic", () => {

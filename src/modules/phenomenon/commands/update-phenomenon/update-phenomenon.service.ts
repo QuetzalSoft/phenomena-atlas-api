@@ -25,7 +25,7 @@ export class UpdatePhenomenonService implements ICommandHandler<UpdatePhenomenon
     id,
     baseRevision,
     definition,
-    refreshIntervalMinutes,
+    settings,
     categoryId,
   }: UpdatePhenomenonCommand): Promise<Result<void, PhenomenonDefinitionError | PhenomenonNotFoundError | PhenomenonRevisionConflictError>> {
     // Nothing is written before the checks pass, so a refusal needs no rollback.
@@ -35,7 +35,7 @@ export class UpdatePhenomenonService implements ICommandHandler<UpdatePhenomenon
         return err(new PhenomenonNotFoundError());
       }
       const previousInterval = phenomenon.refreshIntervalMinutes;
-      const redefined = phenomenon.redefine(definition, baseRevision, refreshIntervalMinutes, categoryId);
+      const redefined = phenomenon.redefine(definition, baseRevision, settings, categoryId);
       if (redefined.isErr()) {
         return err(redefined.error);
       }

@@ -24,21 +24,33 @@ export interface PhenomenonDefinition {
 export const DEFAULT_REFRESH_INTERVAL_MINUTES = 60;
 
 /**
- * A checked new phenomenon, ready to store. The refresh interval is not part of the
- * definition an admin sends on creation, so it is always the default here.
+ * How a phenomenon's index is recomputed. Not part of the definition an admin sends on
+ * creation, so a new phenomenon always starts with the defaults. Their ranges are checked by
+ * the contract and the database, not here.
  */
-export interface NewPhenomenon extends PhenomenonDefinition {
+export interface IndexSettings {
+  /** In whole minutes. ADR 0015. */
   refreshIntervalMinutes: number;
+  /** How much of the previous index each computation keeps, in percent; null when not smoothed. ADR 0021. */
+  previousIndexWeightPercent: number | null;
+}
+
+/**
+ * Index settings sent with a new definition. An omitted one keeps its current value, so a
+ * client that does not know about it cannot reset it.
+ */
+export type IndexSettingsChange = Partial<IndexSettings>;
+
+/** A checked new phenomenon, ready to store. */
+export interface NewPhenomenon extends PhenomenonDefinition, IndexSettings {
   /** The category's id, or null for none, which only a draft may have. ADR 0020 in the system repository. */
   categoryId: number | null;
 }
 
-export interface PhenomenonProps extends PhenomenonDefinition {
+export interface PhenomenonProps extends PhenomenonDefinition, IndexSettings {
   id: number;
   status: PhenomenonStatus;
   revision: number;
-  /** In whole minutes. Its range is checked by the contract and the database, not here. */
-  refreshIntervalMinutes: number;
   /**
    * The category's id, or null for none. Only a draft may have none, but phenomena saved
    * before categories existed have none whatever their status, until an admin gives them one.
@@ -63,12 +75,13 @@ export class Phenomenon {
 
   /**
    * Checks a new phenomenon's definition. It starts as a draft, which may hold blanks and
-   * have no category, with the default refresh interval.
+   * have no category, with the default refresh interval and an index that is not smoothed.
    */
   static checkNew(definition: PhenomenonDefinition, categoryId: number | null = null): Result<NewPhenomenon, PhenomenonDefinitionError> {
     return checkDefinition(definition, [], "draft").map(() => ({
       ...definition,
       refreshIntervalMinutes: DEFAULT_REFRESH_INTERVAL_MINUTES,
+      previousIndexWeightPercent: null,
       categoryId,
     }));
   }
@@ -94,15 +107,15 @@ export class Phenomenon {
   }
 
   /**
-   * Replaces the definition as a whole, if it was made against the latest revision. The
-   * refresh interval and the category are the exceptions: when undefined, the current one is
-   * kept, so a client that does not know about them cannot reset them. A null category
-   * leaves the phenomenon without one, which only a draft may be.
+   * Replaces the definition as a whole, if it was made against the latest revision. The index
+   * settings and the category are the exceptions: when undefined, the current one is kept, so
+   * a client that does not know about them cannot reset them. A null category leaves the
+   * phenomenon without one, which only a draft may be.
    */
   redefine(
     definition: PhenomenonDefinition,
     baseRevision: number,
-    refreshIntervalMinutes?: number,
+    settings: IndexSettingsChange = {},
     categoryId?: number | null,
   ): Result<void, PhenomenonDefinitionError | PhenomenonRevisionConflictError> {
     if (baseRevision !== this.props.revision) {
@@ -119,7 +132,10 @@ export class Phenomenon {
     this.props = {
       ...this.props,
       ...definition,
-      refreshIntervalMinutes: refreshIntervalMinutes ?? this.props.refreshIntervalMinutes,
+      refreshIntervalMinutes: settings.refreshIntervalMinutes ?? this.props.refreshIntervalMinutes,
+      // Null is a value here: it stops smoothing.
+      previousIndexWeightPercent:
+        settings.previousIndexWeightPercent === undefined ? this.props.previousIndexWeightPercent : settings.previousIndexWeightPercent,
       categoryId: category,
       revision: this.props.revision + 1,
     };

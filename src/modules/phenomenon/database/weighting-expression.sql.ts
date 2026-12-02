@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { type RawBuilder, sql } from "kysely";
 import type { Characteristic } from "../domain/characteristic.js";
 import type { AggregateFunction, WeightingExpression, WeightingOperator } from "../domain/weighting-expression.js";
@@ -118,4 +119,47 @@ export function weightingSql(
   };
 
   return visit(expression);
+}
+
+/**
+ * A hash of everything weightingSql reads: the function, and for each characteristic it
+ * aggregates, the type and every option's key and weight. Two definitions with the same key
+ * compute the same values from the same reports, so a smoothed index can go on from one to
+ * the other; any other change starts it again (ADR 0021). Names, labels, the order of options
+ * and characteristics the function does not use leave it alone.
+ */
+export function weightingKey(expression: WeightingExpression, characteristics: readonly Characteristic[]): string {
+  const used = new Set<string>();
+  // Rebuilt node by node, so that the order of a node's fields cannot change the key.
+  const canonical = (node: WeightingExpression): unknown => {
+    switch (node.kind) {
+      case "number":
+        return ["number", node.value];
+      case "population":
+        return ["population"];
+      case "aggregate":
+        if (node.characteristicKey !== undefined) {
+          used.add(node.characteristicKey);
+        }
+        return ["aggregate", node.function, node.characteristicKey ?? null];
+      case "operation":
+        return ["operation", node.operator, canonical(node.left), canonical(node.right)];
+      case "blank":
+        return ["blank"];
+    }
+  };
+  const tree = canonical(expression);
+  const read = characteristics
+    .filter((characteristic) => used.has(characteristic.key))
+    .sort((a, b) => (a.key < b.key ? -1 : 1))
+    .map((characteristic) =>
+      characteristic.type === "choice"
+        ? [
+            characteristic.key,
+            characteristic.type,
+            [...characteristic.options].sort((a, b) => (a.key < b.key ? -1 : 1)).map((option) => [option.key, option.weight]),
+          ]
+        : [characteristic.key, characteristic.type],
+    );
+  return createHash("sha256").update(JSON.stringify([tree, read])).digest("hex");
 }

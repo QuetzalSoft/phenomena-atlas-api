@@ -2,7 +2,7 @@ import { DummyDriver, Kysely, PostgresAdapter, PostgresIntrospector, PostgresQue
 import { describe, expect, it } from "vitest";
 import type { Characteristic } from "../domain/characteristic.js";
 import type { WeightingExpression } from "../domain/weighting-expression.js";
-import { weightingSql } from "./weighting-expression.sql.js";
+import { weightingKey, weightingSql } from "./weighting-expression.sql.js";
 
 // Compiles Postgres SQL without connecting to anything.
 const db = new Kysely<unknown>({
@@ -144,5 +144,48 @@ describe("a tree the domain should have refused", () => {
   it("throws on count with a characteristic, and on sum without one", () => {
     expect(() => compile({ kind: "aggregate", function: "count", characteristicKey: "victims" })).toThrow(/count/);
     expect(() => compile({ kind: "aggregate", function: "sum" })).toThrow(/sum/);
+  });
+});
+
+describe("the weighting key", () => {
+  const fn = op("divide", op("add", of("sum", "severity"), of("mean", "victims")), population);
+  const key = weightingKey(fn, characteristics);
+  const reweighed = (weight: number): Characteristic => ({
+    ...severity,
+    options: severity.type === "choice" ? severity.options.map((option) => (option.key === "high" ? { ...option, weight } : option)) : [],
+  });
+
+  it("is the same for the same function and characteristics", () => {
+    expect(weightingKey(structuredClone(fn), structuredClone(characteristics))).toBe(key);
+  });
+
+  it("ignores names, labels, retirement, the order of fields, options and characteristics, and characteristics the function does not use", () => {
+    const relabelled = characteristics.map((characteristic) => ({ ...characteristic, label: "Other", description: "Changed", retired: true }));
+    const reordered = [
+      notes,
+      { ...severity, options: severity.type === "choice" ? [...severity.options].reverse() : [] },
+      victims,
+      { ...weapon, label: "Armed" },
+      { type: "number", key: "added", label: "Added", required: false, retired: false, integer: false } as Characteristic,
+    ];
+    const fieldsReordered: WeightingExpression = { right: population, left: op("add", of("sum", "severity"), of("mean", "victims")), operator: "divide", kind: "operation" };
+
+    expect(weightingKey(fn, relabelled)).toBe(key);
+    expect(weightingKey(fieldsReordered, reordered)).toBe(key);
+  });
+
+  it("changes with the function", () => {
+    expect(weightingKey(op("divide", op("add", of("sum", "severity"), of("max", "victims")), population), characteristics)).not.toBe(key);
+    expect(weightingKey(op("multiply", op("add", of("sum", "severity"), of("mean", "victims")), population), characteristics)).not.toBe(key);
+    expect(weightingKey(op("divide", op("add", of("sum", "severity"), of("mean", "victims")), { kind: "number", value: 2 }), characteristics)).not.toBe(key);
+  });
+
+  it("changes when an option the function reads is reweighed", () => {
+    expect(weightingKey(fn, [victims, weapon, reweighed(4), notes])).not.toBe(key);
+  });
+
+  it("changes when an option is added to a category the function reads", () => {
+    const added = { ...severity, options: severity.type === "choice" ? [...severity.options, { key: "mild", label: "Mild", weight: 0.5, retired: false }] : [] };
+    expect(weightingKey(fn, [victims, weapon, added, notes])).not.toBe(key);
   });
 });

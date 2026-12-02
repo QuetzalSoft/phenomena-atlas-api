@@ -3,6 +3,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase, type Database } from "../src/libs/db/database.js";
 import { TransactionManager } from "../src/libs/db/transaction-manager.js";
 import { PhenomenonIndexCalculator, phenomenonIndexLockSpace } from "../src/modules/phenomenon/database/phenomenon-index.calculator.js";
+import type { IndexComputationOutcome } from "../src/modules/phenomenon/database/phenomenon-index.calculator.port.js";
+import { PhenomenonReader } from "../src/modules/phenomenon/database/phenomenon.reader.js";
+import { weightingKey } from "../src/modules/phenomenon/database/weighting-expression.sql.js";
 import type { WeightingExpression } from "../src/modules/phenomenon/domain/weighting-expression.js";
 import { createIsolatedDatabase } from "./support/database.js";
 import {
@@ -167,7 +170,14 @@ describe("computing a phenomenon's index", () => {
       return rows[0]?.now;
     });
 
-    expect(await computationOf(id)).toEqual({ phenomenon_id: id, computed_at: startedAt, phenomenon_revision: 7, partition_version: 1 });
+    expect(await computationOf(id)).toEqual({
+      phenomenon_id: id,
+      computed_at: startedAt,
+      phenomenon_revision: 7,
+      partition_version: 1,
+      last_report_id: null,
+      weighting_key: weightingKey(count, [victims]),
+    });
   });
 
   it("replaces the previous values when it computes again", async () => {
@@ -212,7 +222,7 @@ describe("computing a phenomenon's index", () => {
       await released;
     });
 
-    let computing: Promise<"computed" | "skipped"> | undefined;
+    let computing: Promise<IndexComputationOutcome> | undefined;
     try {
       await isLocked;
       computing = calculator.recompute(id);
@@ -260,18 +270,200 @@ describe("computing a phenomenon's index", () => {
     expect(await computationOf(id)).toEqual(previous);
   });
 
+  describe("when smoothed", () => {
+    /** Changes the phenomenon as an admin's change would, growing its revision. */
+    const change = (id: number, set: { name?: string; weighting_function?: string; previous_index_weight_percent?: number | null }) =>
+      db
+        .updateTable("phenomenon")
+        .set((eb) => ({ ...set, revision: eb("revision", "+", 1) }))
+        .where("id", "=", id)
+        .execute();
+
+    it("blends the values from the reports filed since the previous computation with the previous values", async () => {
+      const id = await phenomenon(count, { previousIndexWeightPercent: 50 });
+      await file(id, [
+        [1, {}],
+        [1, {}],
+        [4, {}],
+      ]);
+      // The first computation reads every report.
+      expect(await calculator.recompute(id)).toBe("computed");
+      expect(await indexOf(id)).toEqual({ 1: 2, 2: 0, 3: 0, 4: 1 });
+
+      await file(id, [
+        [1, {}],
+        [2, {}],
+        [2, {}],
+        [2, {}],
+        [2, {}],
+      ]);
+      expect(await calculator.recompute(id)).toBe("computed");
+      // Half of the count of the new reports, half of the previous value.
+      expect(await indexOf(id)).toEqual({ 1: 1.5, 2: 2, 3: 0, 4: 0.5 });
+
+      // With no new reports, a count decays towards 0.
+      await calculator.recompute(id);
+      expect(await indexOf(id)).toEqual({ 1: 0.75, 2: 1, 3: 0, 4: 0.25 });
+    });
+
+    it("keeps the previous value where the new one is undefined, and takes the new one where the previous one was", async () => {
+      const id = await phenomenon(of("mean", "victims"), { previousIndexWeightPercent: 25 });
+      await file(id, [[1, { victims: 4 }]]);
+      await calculator.recompute(id);
+      expect(await indexOf(id)).toEqual({ 1: 4, 2: null, 3: null, 4: null });
+
+      await file(id, [[2, { victims: 8 }]]);
+      await calculator.recompute(id);
+      expect(await indexOf(id)).toEqual({ 1: 4, 2: 8, 3: null, 4: null });
+
+      await file(id, [[1, { victims: 0 }]]);
+      await calculator.recompute(id);
+      // 75% of the new mean, 0, and 25% of the previous one.
+      expect(await indexOf(id)).toEqual({ 1: 1, 2: 8, 3: null, 4: null });
+    });
+
+    it("only records the new revision when a change leaves the weighting function and characteristics alone", async () => {
+      const id = await phenomenon(count, { previousIndexWeightPercent: 50 });
+      await file(id, [
+        [1, {}],
+        [1, {}],
+      ]);
+      await calculator.recompute(id);
+      await file(id, [[1, {}]]);
+      await calculator.recompute(id);
+      expect(await indexOf(id)).toEqual({ 1: 1.5, 2: 0, 3: 0, 4: 0 });
+      const before = await computationOf(id);
+
+      await change(id, { name: "Renamed" });
+      expect(await calculator.recompute(id)).toBe("recorded");
+      await change(id, { previous_index_weight_percent: 80 });
+      expect(await calculator.recompute(id)).toBe("recorded");
+
+      expect(await indexOf(id)).toEqual({ 1: 1.5, 2: 0, 3: 0, 4: 0 });
+      expect(await computationOf(id)).toEqual({ ...before, phenomenon_revision: 4 });
+      expect(await calculator.findOutdated()).not.toContain(id);
+
+      // The next run goes on smoothing, at the new weight.
+      await file(id, [[1, {}]]);
+      expect(await calculator.recompute(id)).toBe("computed");
+      expect((await indexOf(id))[1]).toBeCloseTo(0.2 * 1 + 0.8 * 1.5);
+    });
+
+    it("computes from every report again when the weighting function changes", async () => {
+      const id = await phenomenon(count, { previousIndexWeightPercent: 50 });
+      await file(id, [
+        [1, {}],
+        [1, {}],
+      ]);
+      await calculator.recompute(id);
+      await file(id, [[1, {}]]);
+      await calculator.recompute(id);
+      expect(await indexOf(id)).toEqual({ 1: 1.5, 2: 0, 3: 0, 4: 0 });
+
+      await change(id, { weighting_function: JSON.stringify(operation("multiply", count, number(10))) });
+      expect(await calculator.recompute(id)).toBe("computed");
+
+      expect(await indexOf(id)).toEqual({ 1: 30, 2: 0, 3: 0, 4: 0 });
+    });
+
+    it("computes from every report when smoothing stops, and when the previous computation recorded no weighting key", async () => {
+      const id = await phenomenon(count, { previousIndexWeightPercent: 50 });
+      await file(id, [
+        [1, {}],
+        [1, {}],
+      ]);
+      await calculator.recompute(id);
+      await file(id, [[1, {}]]);
+      await calculator.recompute(id);
+      expect(await indexOf(id)).toEqual({ 1: 1.5, 2: 0, 3: 0, 4: 0 });
+
+      // As a computation made before smoothing existed.
+      await db.updateTable("phenomenon_index_computation").set({ weighting_key: null, last_report_id: null }).where("phenomenon_id", "=", id).execute();
+      expect(await calculator.recompute(id)).toBe("computed");
+      expect(await indexOf(id)).toEqual({ 1: 3, 2: 0, 3: 0, 4: 0 });
+
+      await file(id, [[1, {}]]);
+      await calculator.recompute(id);
+      expect(await indexOf(id)).toEqual({ 1: 2, 2: 0, 3: 0, 4: 0 });
+
+      await change(id, { previous_index_weight_percent: null });
+      expect(await calculator.recompute(id)).toBe("computed");
+      expect(await indexOf(id)).toEqual({ 1: 4, 2: 0, 3: 0, 4: 0 });
+    });
+
+    it("waits for a report being filed, and counts it", async () => {
+      const id = await phenomenon(count, { previousIndexWeightPercent: 50 });
+      await calculator.recompute(id);
+      const filer = new TransactionManager(other);
+      const reader = new PhenomenonReader(filer);
+
+      let release = () => {};
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let inserted = () => {};
+      const isInserted = new Promise<void>((resolve) => (inserted = resolve));
+      // As the API files a report: the phenomenon is read for share, then the report inserted.
+      const filing = filer.run(async () => {
+        await reader.findShared(id);
+        await file(id, [[1, {}]], filer.connection);
+        inserted();
+        await released;
+      });
+
+      let computing: Promise<IndexComputationOutcome> | undefined;
+      try {
+        await isInserted;
+        computing = calculator.recompute(id);
+        let settled = false;
+        void computing.then(() => (settled = true));
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        expect(settled).toBe(false);
+      } finally {
+        release();
+        await filing;
+      }
+      expect(await computing).toBe("computed");
+      expect(await indexOf(id)).toEqual({ 1: 0.5, 2: 0, 3: 0, 4: 0 });
+    });
+
+    it("makes a report being filed wait for a computation under way", async () => {
+      const id = await phenomenon(count, { previousIndexWeightPercent: 50 });
+      const filer = new TransactionManager(other);
+      const reader = new PhenomenonReader(filer);
+
+      let read = false;
+      let reading: Promise<void> | undefined;
+      await transactions.run(async () => {
+        await calculator.recompute(id);
+        reading = filer.run(async () => {
+          await reader.findShared(id);
+          read = true;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        expect(read).toBe(false);
+      });
+      await reading;
+      expect(read).toBe(true);
+    });
+  });
+
   // Last: it changes the partition every test above computes over.
   it("counts the reports of a merged region in the region that absorbed it, and drops the retired region", async () => {
     const id = await phenomenon(count);
-    await file(id, [
-      [1, {}],
-      [1, {}],
-      [4, {}],
-      [4, {}],
-      [4, {}],
-    ]);
-    await calculator.recompute(id);
-    expect(await indexOf(id)).toEqual({ 1: 2, 2: 0, 3: 0, 4: 3 });
+    // Its smoothing starts again from every report once the partition changes.
+    const smoothed = await phenomenon(count, { previousIndexWeightPercent: 50 });
+    for (const each of [id, smoothed]) {
+      await file(each, [
+        [1, {}],
+        [1, {}],
+        [4, {}],
+        [4, {}],
+        [4, {}],
+      ]);
+      await calculator.recompute(each);
+      expect(await indexOf(each)).toEqual({ 1: 2, 2: 0, 3: 0, 4: 3 });
+    }
+    await calculator.recompute(smoothed);
+    expect(await indexOf(smoothed)).toEqual({ 1: 1, 2: 0, 3: 0, 4: 1.5 });
 
     // Version 2 merges Oeste into Centro: Centro grows west over Oeste's last shape, and
     // Norte only touches that shape at a corner.
@@ -285,10 +477,11 @@ describe("computing a phenomenon's index", () => {
       `.execute(transaction);
     });
 
-    await calculator.recompute(id);
-
-    expect(await indexOf(id)).toEqual({ 1: 5, 2: 0, 3: 0 });
-    expect(await computationOf(id)).toMatchObject({ partition_version: 2 });
+    for (const each of [id, smoothed]) {
+      expect(await calculator.recompute(each)).toBe("computed");
+      expect(await indexOf(each)).toEqual({ 1: 5, 2: 0, 3: 0 });
+      expect(await computationOf(each)).toMatchObject({ partition_version: 2 });
+    }
   });
 });
 

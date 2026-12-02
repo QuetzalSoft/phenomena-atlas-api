@@ -89,6 +89,7 @@ export function phenomenonFromRow(row: PhenomenonRow): Phenomenon {
     weightingFunction: row.weighting_function as WeightingExpression,
     refreshIntervalMinutes: row.refresh_interval_minutes,
     categoryId: row.category_id,
+    previousIndexWeightPercent: row.previous_index_weight_percent,
     revision: row.revision,
   });
 }
@@ -106,6 +107,7 @@ export function phenomenonResponse(row: PhenomenonRow): Schemas["Phenomenon"] {
     weightingFunction: row.weighting_function as Schemas["WeightingExpression"],
     ...(row.category_id !== null && { categoryId: row.category_id }),
     refreshIntervalMinutes: row.refresh_interval_minutes,
+    previousIndexWeightPercent: row.previous_index_weight_percent,
     status: row.status,
     revision: row.revision,
     createdAt: row.created_at.toISOString(),

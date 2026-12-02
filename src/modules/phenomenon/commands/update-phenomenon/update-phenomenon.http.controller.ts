@@ -18,9 +18,16 @@ export class UpdatePhenomenonHttpController {
     @Param("phenomenonId", ParseIntPipe) id: number,
     @Body() body: Schemas["PhenomenonChange"],
   ): Promise<Schemas["Phenomenon"]> {
-    // Their shapes were checked against the contract. Omitted, each is undefined and the current one is kept.
+    // Their shapes were checked against the contract. Omitted, each is undefined and the
+    // current one is kept.
     const result = await this.commandBus.execute(
-      new UpdatePhenomenonCommand(id, body.baseRevision, definitionFromRequest(body), body.refreshIntervalMinutes, body.categoryId),
+      new UpdatePhenomenonCommand(
+        id,
+        body.baseRevision,
+        definitionFromRequest(body),
+        { refreshIntervalMinutes: body.refreshIntervalMinutes, previousIndexWeightPercent: body.previousIndexWeightPercent },
+        body.categoryId,
+      ),
     );
     if (result.isErr()) {
       throw phenomenonHttpError(result.error);

@@ -10,7 +10,7 @@ export interface PhenomenonRepositoryPort {
    */
   findForUpdate(id: number): Promise<Phenomenon | undefined>;
 
-  /** Writes the phenomenon's current definition, refresh interval, category, status and revision. */
+  /** Writes the phenomenon's current definition, index settings, category, status and revision. */
   save(phenomenon: Phenomenon): Promise<void>;
 
   delete(id: number): Promise<void>;
