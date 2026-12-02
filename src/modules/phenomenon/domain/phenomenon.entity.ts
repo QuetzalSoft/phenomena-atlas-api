@@ -25,6 +25,14 @@ export interface PhenomenonDefinition {
 /** The refresh interval a new phenomenon starts with, in minutes. ADR 0015. */
 export const DEFAULT_REFRESH_INTERVAL_MINUTES = 60;
 
+/** How a smoothed index forgets old reports. ADR 0024. */
+export interface IndexSmoothing {
+  /** In whole minutes: how long an old value takes to lose half its weight. */
+  halfLifeMinutes: number;
+  /** The value a region drifts towards while no report is filed in it. */
+  restValue: number;
+}
+
 /**
  * How a phenomenon's index is recomputed and painted. Not part of the definition an admin
  * sends on creation, so a new phenomenon always starts with the defaults. Their ranges and
@@ -33,8 +41,8 @@ export const DEFAULT_REFRESH_INTERVAL_MINUTES = 60;
 export interface IndexSettings {
   /** In whole minutes. ADR 0015. */
   refreshIntervalMinutes: number;
-  /** How much of the previous index each computation keeps, in percent; null when not smoothed. ADR 0021. */
-  previousIndexWeightPercent: number | null;
+  /** Null when not smoothed. ADR 0021 and ADR 0024. */
+  indexSmoothing: IndexSmoothing | null;
   /**
    * Where the map turns from green to red, strictly increasing or strictly decreasing; null
    * for none, which only a draft may have. ADR 0022.
@@ -88,7 +96,7 @@ export class Phenomenon {
     return checkDefinition(definition, [], "draft").map(() => ({
       ...definition,
       refreshIntervalMinutes: DEFAULT_REFRESH_INTERVAL_MINUTES,
-      previousIndexWeightPercent: null,
+      indexSmoothing: null,
       indexColorStops: null,
       categoryId,
     }));
@@ -149,8 +157,7 @@ export class Phenomenon {
       ...definition,
       refreshIntervalMinutes: settings.refreshIntervalMinutes ?? this.props.refreshIntervalMinutes,
       // Null is a value here: it stops smoothing.
-      previousIndexWeightPercent:
-        settings.previousIndexWeightPercent === undefined ? this.props.previousIndexWeightPercent : settings.previousIndexWeightPercent,
+      indexSmoothing: settings.indexSmoothing === undefined ? this.props.indexSmoothing : settings.indexSmoothing && { ...settings.indexSmoothing },
       indexColorStops: stops === null ? null : [...stops],
       categoryId: category,
       revision: this.props.revision + 1,

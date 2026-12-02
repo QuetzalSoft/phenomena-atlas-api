@@ -73,7 +73,7 @@ export const operation = (operator: WeightingOperator, left: WeightingExpression
 
 /**
  * A phenomenon with those characteristics, `victims` alone by default, in a category, by its
- * id. Not smoothed unless a weight is given.
+ * id. Not smoothed unless a smoothing is given.
  */
 export async function insertPhenomenon(
   db: Kysely<Database>,
@@ -82,12 +82,12 @@ export async function insertPhenomenon(
     status = "published",
     revision = 2,
     characteristics = [victims],
-    previousIndexWeightPercent = null,
+    indexSmoothing = null,
   }: {
     status?: "draft" | "published" | "archived";
     revision?: number;
     characteristics?: Characteristic[];
-    previousIndexWeightPercent?: number | null;
+    indexSmoothing?: { halfLifeMinutes: number; restValue: number } | null;
   } = {},
 ): Promise<number> {
   const categoryId = await testCategory(db);
@@ -102,7 +102,8 @@ export async function insertPhenomenon(
       revision,
       refresh_interval_minutes: 60,
       category_id: categoryId,
-      previous_index_weight_percent: previousIndexWeightPercent,
+      index_half_life_minutes: indexSmoothing?.halfLifeMinutes ?? null,
+      index_rest_value: indexSmoothing?.restValue ?? null,
       index_color_stops: [0, 10],
     })
     .returning("id")
@@ -144,4 +145,16 @@ export async function indexOf(db: Kysely<Database>, phenomenonId: number): Promi
 
 export function computationOf(db: Kysely<Database>, phenomenonId: number) {
   return db.selectFrom("phenomenon_index_computation").selectAll().where("phenomenon_id", "=", phenomenonId).executeTakeFirst();
+}
+
+/**
+ * Moves the phenomenon's last computation `minutes` into the past, as if that much time went
+ * by before the next one. A smoothed index keeps half of its previous values per half-life.
+ */
+export async function elapse(db: Kysely<Database>, phenomenonId: number, minutes: number): Promise<void> {
+  await db
+    .updateTable("phenomenon_index_computation")
+    .set({ computed_at: sql<Date>`computed_at - make_interval(mins => ${minutes})` })
+    .where("phenomenon_id", "=", phenomenonId)
+    .execute();
 }

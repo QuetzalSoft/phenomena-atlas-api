@@ -23,7 +23,8 @@ export class PhenomenonRepository implements PhenomenonRepositoryPort {
         weighting_function: JSON.stringify(phenomenon.weightingFunction),
         refresh_interval_minutes: phenomenon.refreshIntervalMinutes,
         category_id: phenomenon.categoryId,
-        previous_index_weight_percent: phenomenon.previousIndexWeightPercent,
+        index_half_life_minutes: phenomenon.indexSmoothing?.halfLifeMinutes ?? null,
+        index_rest_value: phenomenon.indexSmoothing?.restValue ?? null,
         index_color_stops: phenomenon.indexColorStops,
       })
       .returning("id")
@@ -48,7 +49,8 @@ export class PhenomenonRepository implements PhenomenonRepositoryPort {
         weighting_function: JSON.stringify(props.weightingFunction),
         refresh_interval_minutes: props.refreshIntervalMinutes,
         category_id: props.categoryId,
-        previous_index_weight_percent: props.previousIndexWeightPercent,
+        index_half_life_minutes: props.indexSmoothing?.halfLifeMinutes ?? null,
+        index_rest_value: props.indexSmoothing?.restValue ?? null,
         index_color_stops: props.indexColorStops,
         revision: props.revision,
         updated_at: sql`now()`,

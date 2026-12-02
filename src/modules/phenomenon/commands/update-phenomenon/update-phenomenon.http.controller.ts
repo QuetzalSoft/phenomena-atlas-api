@@ -27,7 +27,7 @@ export class UpdatePhenomenonHttpController {
         definitionFromRequest(body),
         {
           refreshIntervalMinutes: body.refreshIntervalMinutes,
-          previousIndexWeightPercent: body.previousIndexWeightPercent,
+          indexSmoothing: body.indexSmoothing && { halfLifeMinutes: body.indexSmoothing.halfLifeMinutes, restValue: body.indexSmoothing.restValue },
           indexColorStops: body.indexColorStops,
         },
         body.categoryId,

@@ -2,7 +2,7 @@ import type { Selectable } from "kysely";
 import type { Schemas } from "../../libs/api/contract.js";
 import type { PhenomenonTable } from "../../libs/db/database.js";
 import type { Characteristic } from "./domain/characteristic.js";
-import { Phenomenon, type PhenomenonDefinition } from "./domain/phenomenon.entity.js";
+import { type IndexSmoothing, Phenomenon, type PhenomenonDefinition } from "./domain/phenomenon.entity.js";
 import type { WeightingExpression } from "./domain/weighting-expression.js";
 
 export type PhenomenonRow = Selectable<PhenomenonTable>;
@@ -89,7 +89,7 @@ export function phenomenonFromRow(row: PhenomenonRow): Phenomenon {
     weightingFunction: row.weighting_function as WeightingExpression,
     refreshIntervalMinutes: row.refresh_interval_minutes,
     categoryId: row.category_id,
-    previousIndexWeightPercent: row.previous_index_weight_percent,
+    indexSmoothing: smoothingFromRow(row),
     indexColorStops: row.index_color_stops,
     revision: row.revision,
   });
@@ -108,11 +108,18 @@ export function phenomenonResponse(row: PhenomenonRow): Schemas["Phenomenon"] {
     weightingFunction: row.weighting_function as Schemas["WeightingExpression"],
     ...(row.category_id !== null && { categoryId: row.category_id }),
     refreshIntervalMinutes: row.refresh_interval_minutes,
-    previousIndexWeightPercent: row.previous_index_weight_percent,
+    indexSmoothing: smoothingFromRow(row),
     indexColorStops: row.index_color_stops,
     status: row.status,
     revision: row.revision,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
+}
+
+/** The smoothing stored in a row, or null when it is not smoothed. Both columns are null or neither is. */
+function smoothingFromRow(row: PhenomenonRow): IndexSmoothing | null {
+  return row.index_half_life_minutes === null || row.index_rest_value === null
+    ? null
+    : { halfLifeMinutes: row.index_half_life_minutes, restValue: row.index_rest_value };
 }
