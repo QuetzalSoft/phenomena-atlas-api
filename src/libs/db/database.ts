@@ -15,6 +15,7 @@ export interface Database {
   phenomenon: PhenomenonTable;
   phenomenon_index: PhenomenonIndexTable;
   phenomenon_index_computation: PhenomenonIndexComputationTable;
+  phenomenon_index_snapshot: PhenomenonIndexSnapshotTable;
   region: RegionTable;
   region_state: RegionStateTable;
 }
@@ -112,6 +113,19 @@ export interface PhenomenonIndexTable {
   region_id: number;
   /** NULL when the region has no index, which is not the same as 0. */
   value: number | null;
+}
+
+/** One saved computation. See database/migrations/20261205120000_create_phenomenon_index_snapshot.ts. */
+export interface PhenomenonIndexSnapshotTable {
+  id: ColumnType<number, never, never>;
+  phenomenon_id: number;
+  computed_at: ColumnType<Date, Date | string, Date | string>;
+  phenomenon_revision: number;
+  partition_version: number;
+  /** Sorted, and aligned with `index_values`. */
+  region_ids: number[];
+  /** NULL where the region had no index. */
+  index_values: (number | null)[];
 }
 
 /** See database/migrations/20261116120000_create_incident_report.ts. */
