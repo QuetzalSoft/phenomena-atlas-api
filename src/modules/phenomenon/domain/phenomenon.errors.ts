@@ -171,6 +171,14 @@ export class IndexNotComputedError extends Error {
   }
 }
 
+export class IndexSnapshotNotFoundError extends Error {
+  readonly code = "index_snapshot_not_found";
+
+  constructor() {
+    super("The phenomenon's index history has no such snapshot.");
+  }
+}
+
 export class PhenomenonRevisionConflictError extends Error {
   readonly code = "phenomenon_revision_conflict";
 

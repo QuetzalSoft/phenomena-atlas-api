@@ -14,8 +14,8 @@ import { weightingKey, weightingSql } from "./weighting-expression.sql.js";
 export const phenomenonIndexLockSpace = 4_203_312;
 
 /**
- * Recomputes a phenomenon's index and stores it as its last computation. See ADR 0016 and
- * ADR 0021 in the system repository.
+ * Recomputes a phenomenon's index and stores it as its last computation, saving a copy in the
+ * index history. See ADR 0016, ADR 0021 and ADR 0023 in the system repository.
  *
  * Reads the incident report and region tables directly, in one read-only query: an explicit
  * exception to the rule that modules reach each other only through events or a facade,
@@ -151,6 +151,7 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
           INSERT INTO phenomenon_index (phenomenon_id, region_id, value)
           SELECT ${phenomenonId}::integer, computed.region_id, computed.value FROM (${values}) AS computed
         `.execute(this.db);
+        await this.saveSnapshot(phenomenonId);
         return "computed";
       }
 
@@ -166,8 +167,24 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
         FROM (${values}) AS computed
         WHERE phenomenon_index.phenomenon_id = ${phenomenonId} AND phenomenon_index.region_id = computed.region_id
       `.execute(this.db);
+      await this.saveSnapshot(phenomenonId);
       return "computed";
     });
+  }
+
+  /** Copies the computation just written, values included, into the index history (ADR 0023). */
+  private async saveSnapshot(phenomenonId: number): Promise<void> {
+    await sql`
+      INSERT INTO phenomenon_index_snapshot (phenomenon_id, computed_at, phenomenon_revision, partition_version, region_ids, index_values)
+      SELECT
+        computation.phenomenon_id, computation.computed_at, computation.phenomenon_revision, computation.partition_version,
+        coalesce(array_agg(phenomenon_index.region_id ORDER BY phenomenon_index.region_id) FILTER (WHERE phenomenon_index.region_id IS NOT NULL), '{}'),
+        coalesce(array_agg(phenomenon_index.value ORDER BY phenomenon_index.region_id) FILTER (WHERE phenomenon_index.region_id IS NOT NULL), '{}')
+      FROM phenomenon_index_computation AS computation
+      LEFT JOIN phenomenon_index ON phenomenon_index.phenomenon_id = computation.phenomenon_id
+      WHERE computation.phenomenon_id = ${phenomenonId}
+      GROUP BY computation.phenomenon_id
+    `.execute(this.db);
   }
 }
 

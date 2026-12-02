@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase, type Database } from "../src/libs/db/database.js";
 import { TransactionManager } from "../src/libs/db/transaction-manager.js";
 import { PhenomenonIndexCalculator, phenomenonIndexLockSpace } from "../src/modules/phenomenon/database/phenomenon-index.calculator.js";
+import { PhenomenonIndexHistory } from "../src/modules/phenomenon/database/phenomenon-index-history.js";
 import type { IndexComputationOutcome } from "../src/modules/phenomenon/database/phenomenon-index.calculator.port.js";
 import { PhenomenonReader } from "../src/modules/phenomenon/database/phenomenon.reader.js";
 import { weightingKey } from "../src/modules/phenomenon/database/weighting-expression.sql.js";
@@ -482,6 +483,101 @@ describe("computing a phenomenon's index", () => {
       expect(await indexOf(each)).toEqual({ 1: 5, 2: 0, 3: 0 });
       expect(await computationOf(each)).toMatchObject({ partition_version: 2 });
     }
+  });
+});
+
+describe("the index history", () => {
+  let db: Kysely<Database>;
+  let calculator: PhenomenonIndexCalculator;
+  let history: PhenomenonIndexHistory;
+  let author: string;
+
+  beforeAll(async () => {
+    db = createDatabase(await createIsolatedDatabase("phenomenon_index_history"));
+    const transactions = new TransactionManager(db);
+    calculator = new PhenomenonIndexCalculator(transactions);
+    history = new PhenomenonIndexHistory(transactions);
+    await seedPartition(db);
+    author = await createAuthor(db);
+  });
+
+  afterAll(async () => {
+    await db.destroy();
+  });
+
+  const snapshotsOf = (phenomenonId: number) =>
+    db
+      .selectFrom("phenomenon_index_snapshot")
+      .select(["computed_at", "phenomenon_revision", "partition_version", "region_ids", "index_values"])
+      .where("phenomenon_id", "=", phenomenonId)
+      .orderBy("id")
+      .execute();
+
+  it("saves every computation as a snapshot of the index it wrote, a region with no index as null", async () => {
+    const id = await insertPhenomenon(db, operation("divide", count, population), { revision: 3 });
+    await fileReports(db, author, id, [[1, { victims: 1 }]]);
+    await calculator.recompute(id);
+    await fileReports(db, author, id, [[2, { victims: 1 }]]);
+    await calculator.recompute(id);
+
+    const computation = await computationIn(db, id);
+    const snapshots = await snapshotsOf(id);
+    expect(snapshots).toEqual([
+      { computed_at: expect.any(Date) as Date, phenomenon_revision: 3, partition_version: 1, region_ids: [1, 2, 3, 4], index_values: [0.01, 0, null, 0] },
+      { computed_at: computation!.computed_at, phenomenon_revision: 3, partition_version: 1, region_ids: [1, 2, 3, 4], index_values: [0.01, 0.02, null, 0] },
+    ]);
+  });
+
+  it("saves a smoothed computation as it left the index, and nothing when a run only records a new revision", async () => {
+    const id = await insertPhenomenon(db, count, { previousIndexWeightPercent: 50 });
+    await fileReports(db, author, id, [[1, {}], [1, {}]]);
+    await calculator.recompute(id);
+    await fileReports(db, author, id, [[1, {}]]);
+    await calculator.recompute(id);
+    await db.updateTable("phenomenon").set({ name: "Renamed", revision: 3 }).where("id", "=", id).execute();
+    expect(await calculator.recompute(id)).toBe("recorded");
+
+    expect((await snapshotsOf(id)).map((snapshot) => snapshot.index_values)).toEqual([
+      [2, 0, 0, 0],
+      [1.5, 0, 0, 0],
+    ]);
+  });
+
+  it("keeps every snapshot of the last 7 days, and before that only the last of each day in Mexico City", async () => {
+    const id = await insertPhenomenon(db, count);
+    const at = async (...times: string[]) => {
+      for (const time of times) {
+        await db
+          .insertInto("phenomenon_index_snapshot")
+          .values({ phenomenon_id: id, computed_at: time, phenomenon_revision: 2, partition_version: 1, region_ids: [1], index_values: [0] })
+          .execute();
+      }
+    };
+    const day = (daysAgo: number, time: string) => {
+      const date = new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
+      // Noon in Mexico City is 18:00 UTC, so 05:30 UTC is still the day before there.
+      return `${date}T${time}Z`;
+    };
+    await at(day(10, "15:00:00"), day(10, "20:00:00"), day(10, "05:30:00"), day(9, "18:00:00"), day(2, "10:00:00"), day(2, "16:00:00"));
+
+    expect(await history.thin()).toBe(1);
+
+    const kept = (await db.selectFrom("phenomenon_index_snapshot").select("computed_at").where("phenomenon_id", "=", id).orderBy("computed_at").execute()).map(
+      (row) => row.computed_at.toISOString().replace(".000", ""),
+    );
+    // 10 days ago at 05:30 UTC is the day before in Mexico City, so it is the last of its own day.
+    expect(kept).toEqual([day(10, "05:30:00"), day(10, "20:00:00"), day(9, "18:00:00"), day(2, "10:00:00"), day(2, "16:00:00")]);
+    // Thinning again changes nothing.
+    expect(await history.thin()).toBe(0);
+  });
+
+  it("goes when its phenomenon is deleted", async () => {
+    const id = await insertPhenomenon(db, count);
+    await calculator.recompute(id);
+    await db.deleteFrom("phenomenon_index").where("phenomenon_id", "=", id).execute();
+    await db.deleteFrom("phenomenon_index_computation").where("phenomenon_id", "=", id).execute();
+    await db.deleteFrom("phenomenon").where("id", "=", id).execute();
+    expect(await snapshotsOf(id)).toEqual([]);
   });
 });
 
