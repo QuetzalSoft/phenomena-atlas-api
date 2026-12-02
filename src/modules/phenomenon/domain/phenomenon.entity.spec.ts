@@ -5,7 +5,7 @@ import type { WeightingExpression } from "./weighting-expression.js";
 
 const victims: Characteristic = { type: "number", key: "victims", label: "Victims", required: true, retired: false, integer: true, minimum: 0 };
 const severity: Characteristic = {
-  type: "category",
+  type: "choice",
   key: "severity",
   label: "Severity",
   required: true,
@@ -58,15 +58,15 @@ describe("a new phenomenon", () => {
     expect(errorOf(result)).toMatchObject({ code: "duplicate_characteristic_key", details: { path: "/characteristics/2/key", key: "weapon" } });
   });
 
-  it("refuses two options of a category with the same key", () => {
+  it("refuses two options of a choice characteristic with the same key", () => {
     const repeated: Characteristic = { ...severity, options: [...severity.options, { key: "low", label: "Lower", weight: 0, retired: false }] };
     const result = Phenomenon.checkNew(definition({ characteristics: [repeated] , weightingFunction: count }));
-    expect(errorOf(result)).toMatchObject({ code: "duplicate_category_option_key", details: { path: "/characteristics/0/options/2/key" } });
+    expect(errorOf(result)).toMatchObject({ code: "duplicate_choice_option_key", details: { path: "/characteristics/0/options/2/key" } });
   });
 
-  it("refuses a category whose options are all retired", () => {
+  it("refuses a choice characteristic whose options are all retired", () => {
     const retired: Characteristic = { ...severity, options: severity.options.map((option) => ({ ...option, retired: true })) };
-    expect(codeOf(Phenomenon.checkNew(definition({ characteristics: [retired], weightingFunction: count })))).toBe("category_without_options");
+    expect(codeOf(Phenomenon.checkNew(definition({ characteristics: [retired], weightingFunction: count })))).toBe("choice_without_options");
   });
 
   it("refuses a number whose minimum is above its maximum", () => {
@@ -78,7 +78,7 @@ describe("a new phenomenon", () => {
 describe("the weighting function", () => {
   const check = (weightingFunction: WeightingExpression) => Phenomenon.checkNew(definition({ weightingFunction }));
 
-  it("aggregates numbers, yes/no and categories", () => {
+  it("aggregates numbers, yes/no and choices", () => {
     expect(codeOf(check(add(add(sumOf("victims"), sumOf("weapon")), sumOf("severity"))))).toBe("ok");
   });
 
@@ -157,9 +157,9 @@ describe("redefining a phenomenon", () => {
     expect(errorOf(result)).toMatchObject({ code: "characteristic_type_changed", details: { path: "/characteristics/2/type" } });
   });
 
-  it("refuses to remove a saved category option", () => {
+  it("refuses to remove a saved choice option", () => {
     const fewer: Characteristic = { ...severity, options: [severity.options[1] as never] };
-    expect(codeOf(saved().redefine(definition({ characteristics: [victims, fewer, weapon, notes] }), 3))).toBe("category_option_removed");
+    expect(codeOf(saved().redefine(definition({ characteristics: [victims, fewer, weapon, notes] }), 3))).toBe("choice_option_removed");
   });
 
   it("lets characteristics be added, reordered, retired and reweighted", () => {

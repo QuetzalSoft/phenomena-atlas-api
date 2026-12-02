@@ -1,7 +1,7 @@
 import { err, ok, type Result } from "neverthrow";
 import type { Characteristic, PhenomenonStatus } from "../../phenomenon/phenomenon.public.js";
 import {
-  CategoryOptionRetiredError,
+  ChoiceOptionRetiredError,
   CharacteristicRetiredError,
   type IncidentReportRejectedError,
   InvalidCharacteristicValueError,
@@ -10,7 +10,7 @@ import {
   OccurredInFutureError,
   PhenomenonNotAcceptingReportsError,
   TextTooLongError,
-  UnknownCategoryOptionError,
+  UnknownChoiceOptionError,
   UnknownCharacteristicError,
 } from "./incident-report.errors.js";
 
@@ -105,15 +105,15 @@ function checkValue(characteristic: Characteristic, value: CharacteristicValue, 
     }
     case "boolean":
       return typeof value === "boolean" ? ok(undefined) : err(new InvalidCharacteristicValueError(path, key, "true or false"));
-    case "category": {
+    case "choice": {
       if (typeof value !== "string") {
         return err(new InvalidCharacteristicValueError(path, key, "the key of one of its options"));
       }
       const option = characteristic.options.find((candidate) => candidate.key === value);
       if (!option) {
-        return err(new UnknownCategoryOptionError(path, key));
+        return err(new UnknownChoiceOptionError(path, key));
       }
-      return option.retired ? err(new CategoryOptionRetiredError(path, key)) : ok(undefined);
+      return option.retired ? err(new ChoiceOptionRetiredError(path, key)) : ok(undefined);
     }
     case "text": {
       if (typeof value !== "string" || value.trim() === "") {

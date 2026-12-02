@@ -1,6 +1,6 @@
 import { type Kysely, sql } from "kysely";
 import type { Database } from "../../src/libs/db/database.js";
-import type { CategoryCharacteristic, Characteristic } from "../../src/modules/phenomenon/domain/characteristic.js";
+import type { ChoiceCharacteristic, Characteristic } from "../../src/modules/phenomenon/domain/characteristic.js";
 import type { AggregateFunction, WeightingExpression, WeightingOperator } from "../../src/modules/phenomenon/domain/weighting-expression.js";
 
 // Rows written directly for the specs of the phenomenon index. The partition, phenomenon and
@@ -36,8 +36,8 @@ export async function createAuthor(db: Kysely<Database>, subject = "index-author
 export const victims: Characteristic = { type: "number", key: "victims", label: "Victims", required: true, retired: false, integer: true };
 export const armed: Characteristic = { type: "boolean", key: "armed", label: "Armed", required: false, retired: false };
 /** Fists is retired, but its reports still count at its weight. */
-export const weapon: CategoryCharacteristic = {
-  type: "category",
+export const weapon: ChoiceCharacteristic = {
+  type: "choice",
   key: "weapon",
   label: "Weapon",
   required: false,

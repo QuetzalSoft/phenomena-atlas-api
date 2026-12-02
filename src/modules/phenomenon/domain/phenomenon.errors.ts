@@ -24,19 +24,19 @@ export class DuplicateCharacteristicKeyError extends PhenomenonDefinitionError {
   }
 }
 
-export class DuplicateCategoryOptionKeyError extends PhenomenonDefinitionError {
-  readonly code = "duplicate_category_option_key";
+export class DuplicateChoiceOptionKeyError extends PhenomenonDefinitionError {
+  readonly code = "duplicate_choice_option_key";
 
   constructor(path: string, key: string) {
-    super(`Two options of the category have the key "${key}".`, { path, key });
+    super(`Two options of the choice characteristic have the key "${key}".`, { path, key });
   }
 }
 
-export class CategoryWithoutOptionsError extends PhenomenonDefinitionError {
-  readonly code = "category_without_options";
+export class ChoiceWithoutOptionsError extends PhenomenonDefinitionError {
+  readonly code = "choice_without_options";
 
   constructor(path: string, key: string) {
-    super(`Every option of the category "${key}" is retired.`, { path, key });
+    super(`Every option of the choice characteristic "${key}" is retired.`, { path, key });
   }
 }
 
@@ -59,8 +59,8 @@ export class CharacteristicRemovedError extends PhenomenonDefinitionError {
   }
 }
 
-export class CategoryOptionRemovedError extends PhenomenonDefinitionError {
-  readonly code = "category_option_removed";
+export class ChoiceOptionRemovedError extends PhenomenonDefinitionError {
+  readonly code = "choice_option_removed";
 
   constructor(path: string, key: string) {
     super(`The saved option "${key}" is missing. Retire it instead of removing it.`, { path, key });

@@ -80,16 +80,16 @@ export class TextTooLongError extends IncidentReportRejectedError {
   }
 }
 
-export class UnknownCategoryOptionError extends IncidentReportRejectedError {
-  readonly code = "unknown_category_option";
+export class UnknownChoiceOptionError extends IncidentReportRejectedError {
+  readonly code = "unknown_choice_option";
 
   constructor(path: string, key: string) {
     super(`No option of "${key}" has that key.`, { path, key });
   }
 }
 
-export class CategoryOptionRetiredError extends IncidentReportRejectedError {
-  readonly code = "category_option_retired";
+export class ChoiceOptionRetiredError extends IncidentReportRejectedError {
+  readonly code = "choice_option_retired";
 
   constructor(path: string, key: string) {
     super(`That option of "${key}" is retired and takes no new reports.`, { path, key });

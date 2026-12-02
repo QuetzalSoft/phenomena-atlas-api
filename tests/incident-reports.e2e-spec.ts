@@ -19,7 +19,7 @@ type Page = Schemas["IncidentReportPage"];
 
 const victims: Schemas["Characteristic"] = { type: "number", key: "victims", label: "Victims", required: true, retired: false, integer: true, minimum: 1 };
 const severity: Schemas["Characteristic"] = {
-  type: "category",
+  type: "choice",
   key: "severity",
   label: "Severity",
   required: true,
@@ -189,8 +189,8 @@ describe("incident reports", () => {
         [{ values: { victims: 1, severity: "high", witness: "Me" } }, "characteristic_retired", "/values/witness"],
         [{ values: { victims: 1.5, severity: "high" } }, "invalid_characteristic_value", "/values/victims"],
         [{ values: { victims: 0, severity: "high" } }, "number_out_of_range", "/values/victims"],
-        [{ values: { victims: 1, severity: "extreme" } }, "unknown_category_option", "/values/severity"],
-        [{ values: { victims: 1, severity: "unclear" } }, "category_option_retired", "/values/severity"],
+        [{ values: { victims: 1, severity: "extreme" } }, "unknown_choice_option", "/values/severity"],
+        [{ values: { victims: 1, severity: "unclear" } }, "choice_option_retired", "/values/severity"],
       ];
       const before = (await mine()).items.length;
       for (const [overrides, code, path] of cases) {
