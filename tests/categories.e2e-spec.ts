@@ -6,6 +6,7 @@ import { signInAs } from "./support/accounts.js";
 import { startTestApp } from "./support/app.js";
 import { createDatabase as connect } from "../src/libs/db/database.js";
 import { createIsolatedDatabase } from "./support/database.js";
+import { giveColorStops } from "./support/phenomena.js";
 
 // A database of its own: category names are unique, and every test here lists them all.
 
@@ -41,8 +42,13 @@ describe("categories", () => {
     http().post("/categories").auth(admin, { type: "bearer" }).send({ name, description });
   const created = async (name: string): Promise<Category> => (await create(name).expect(201)).body as Category;
 
+  // With color stops, so that only the category decides whether it can be published.
   const createPhenomenon = async (categoryId?: number): Promise<Phenomenon> =>
-    (await http().post("/phenomena").auth(admin, { type: "bearer" }).send(phenomenonDefinition(categoryId)).expect(201)).body as Phenomenon;
+    giveColorStops(
+      app,
+      admin,
+      (await http().post("/phenomena").auth(admin, { type: "bearer" }).send(phenomenonDefinition(categoryId)).expect(201)).body as Phenomenon,
+    );
   const updatePhenomenon = (phenomenon: Phenomenon, change: Record<string, unknown>) =>
     http()
       .put(`/phenomena/${phenomenon.id}`)

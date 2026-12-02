@@ -103,6 +103,7 @@ export async function insertPhenomenon(
       refresh_interval_minutes: 60,
       category_id: categoryId,
       previous_index_weight_percent: previousIndexWeightPercent,
+      index_color_stops: [0, 10],
     })
     .returning("id")
     .executeTakeFirstOrThrow();

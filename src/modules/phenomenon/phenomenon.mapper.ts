@@ -90,6 +90,7 @@ export function phenomenonFromRow(row: PhenomenonRow): Phenomenon {
     refreshIntervalMinutes: row.refresh_interval_minutes,
     categoryId: row.category_id,
     previousIndexWeightPercent: row.previous_index_weight_percent,
+    indexColorStops: row.index_color_stops,
     revision: row.revision,
   });
 }
@@ -108,6 +109,7 @@ export function phenomenonResponse(row: PhenomenonRow): Schemas["Phenomenon"] {
     ...(row.category_id !== null && { categoryId: row.category_id }),
     refreshIntervalMinutes: row.refresh_interval_minutes,
     previousIndexWeightPercent: row.previous_index_weight_percent,
+    indexColorStops: row.index_color_stops,
     status: row.status,
     revision: row.revision,
     createdAt: row.created_at.toISOString(),

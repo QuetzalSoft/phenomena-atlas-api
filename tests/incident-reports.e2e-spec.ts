@@ -8,6 +8,7 @@ import { signInAs } from "./support/accounts.js";
 import { startTestApp } from "./support/app.js";
 import { createCategory } from "./support/categories.js";
 import { createIsolatedDatabase } from "./support/database.js";
+import { giveColorStops } from "./support/phenomena.js";
 
 // Reports need a region partition, and the shared database's partition belongs to
 // regions.e2e-spec.ts, so this spec runs against a database of its own. Its accounts live
@@ -112,7 +113,11 @@ describe("incident reports", () => {
   });
 
   async function create(name: string, status: Phenomenon["status"]): Promise<Phenomenon> {
-    let phenomenon = (await http().post("/phenomena").auth(admin, { type: "bearer" }).send(definition(name)).expect(201)).body as Phenomenon;
+    let phenomenon = await giveColorStops(
+      app,
+      admin,
+      (await http().post("/phenomena").auth(admin, { type: "bearer" }).send(definition(name)).expect(201)).body as Phenomenon,
+    );
     for (const next of status === "draft" ? [] : status === "published" ? ["published"] : ["published", "archived"]) {
       phenomenon = (
         await http()

@@ -139,11 +139,35 @@ export class PhenomenonWithoutCategoryError extends PhenomenonDefinitionError {
   }
 }
 
+export class InvalidIndexColorStopsError extends PhenomenonDefinitionError {
+  readonly code = "invalid_index_color_stops";
+
+  constructor() {
+    super("The index color stops are neither strictly increasing nor strictly decreasing.", { path: "/indexColorStops" });
+  }
+}
+
+export class PhenomenonWithoutIndexColorStopsError extends PhenomenonDefinitionError {
+  readonly code = "phenomenon_without_index_color_stops";
+
+  constructor() {
+    super("A published or archived phenomenon needs index color stops. Only a draft may have none.", { path: "/indexColorStops" });
+  }
+}
+
 export class PhenomenonNotFoundError extends Error {
   readonly code = "phenomenon_not_found";
 
   constructor() {
     super("There is no phenomenon with that id.");
+  }
+}
+
+export class IndexNotComputedError extends Error {
+  readonly code = "index_not_computed";
+
+  constructor() {
+    super("The phenomenon's index has not been computed yet.");
   }
 }
 

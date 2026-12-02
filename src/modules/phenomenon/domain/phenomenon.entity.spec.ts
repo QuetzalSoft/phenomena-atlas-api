@@ -34,8 +34,22 @@ const definition = (overrides: Partial<PhenomenonDefinition> = {}): PhenomenonDe
 });
 
 // Not the defaults, so that keeping them and resetting them cannot be confused.
-const saved = (status: PhenomenonStatus = "draft", overrides: Partial<PhenomenonDefinition> = {}, categoryId: number | null = 7) =>
-  Phenomenon.restore({ id: 1, status, revision: 3, refreshIntervalMinutes: 120, previousIndexWeightPercent: 40, categoryId, ...definition(overrides) });
+const saved = (
+  status: PhenomenonStatus = "draft",
+  overrides: Partial<PhenomenonDefinition> = {},
+  categoryId: number | null = 7,
+  indexColorStops: number[] | null = [0, 5, 10],
+) =>
+  Phenomenon.restore({
+    id: 1,
+    status,
+    revision: 3,
+    refreshIntervalMinutes: 120,
+    previousIndexWeightPercent: 40,
+    indexColorStops,
+    categoryId,
+    ...definition(overrides),
+  });
 
 const codeOf = (result: { isErr(): boolean; _unsafeUnwrapErr(): { code: string } }) => (result.isErr() ? result._unsafeUnwrapErr().code : "ok");
 const errorOf = <E>(result: { _unsafeUnwrapErr(): E }) => result._unsafeUnwrapErr();
@@ -262,5 +276,67 @@ describe("the category of a phenomenon", () => {
     expect(codeOf(saved("draft", {}, null).changeStatus("published", 3))).toBe("phenomenon_without_category");
     expect(codeOf(saved("archived", {}, null).changeStatus("published", 3))).toBe("phenomenon_without_category");
     expect(codeOf(saved("published", {}, null).changeStatus("archived", 3))).toBe("ok");
+  });
+});
+
+describe("the index color stops of a phenomenon", () => {
+  it("start missing on a new draft", () => {
+    expect(Phenomenon.checkNew(definition())._unsafeUnwrap()).toMatchObject({ indexColorStops: null });
+  });
+
+  it("are kept when a change leaves them out, and replaced when given", () => {
+    const kept = saved("published");
+    expect(codeOf(kept.redefine(definition(), 3))).toBe("ok");
+    expect(kept.toProps().indexColorStops).toEqual([0, 5, 10]);
+
+    const replaced = saved("published");
+    expect(codeOf(replaced.redefine(definition(), 3, { indexColorStops: [-2.5, 1e6] }))).toBe("ok");
+    expect(replaced.toProps()).toMatchObject({ indexColorStops: [-2.5, 1e6], refreshIntervalMinutes: 120, revision: 4 });
+  });
+
+  it("may decrease, when a higher index is better", () => {
+    const phenomenon = saved();
+    expect(codeOf(phenomenon.redefine(definition(), 3, { indexColorStops: [100, 80, 50] }))).toBe("ok");
+    expect(phenomenon.toProps().indexColorStops).toEqual([100, 80, 50]);
+  });
+
+  it("refuses stops that repeat a value or change direction, keeping the current ones", () => {
+    for (const stops of [
+      [1, 1],
+      [0, 5, 5, 10],
+      [0, 10, 5],
+      [10, 0, 5],
+    ]) {
+      const phenomenon = saved();
+      expect(errorOf(phenomenon.redefine(definition(), 3, { indexColorStops: stops }))).toMatchObject({
+        code: "invalid_index_color_stops",
+        details: { path: "/indexColorStops" },
+      });
+      expect(phenomenon.toProps()).toMatchObject({ indexColorStops: [0, 5, 10], revision: 3 });
+    }
+  });
+
+  it("can be cleared with null only on a draft", () => {
+    const draft = saved("draft");
+    expect(codeOf(draft.redefine(definition(), 3, { indexColorStops: null }))).toBe("ok");
+    expect(draft.toProps().indexColorStops).toBeNull();
+    for (const status of ["published", "archived"] as const) {
+      expect(errorOf(saved(status).redefine(definition(), 3, { indexColorStops: null }))).toMatchObject({
+        code: "phenomenon_without_index_color_stops",
+        details: { path: "/indexColorStops" },
+      });
+    }
+  });
+
+  it("must be given before a phenomenon saved without them is saved again, unless it is a draft", () => {
+    expect(codeOf(saved("published", {}, 7, null).redefine(definition(), 3))).toBe("phenomenon_without_index_color_stops");
+    expect(codeOf(saved("published", {}, 7, null).redefine(definition(), 3, { indexColorStops: [0, 1] }))).toBe("ok");
+    expect(codeOf(saved("draft", {}, 7, null).redefine(definition(), 3))).toBe("ok");
+  });
+
+  it("are needed to publish, not to archive", () => {
+    expect(codeOf(saved("draft", {}, 7, null).changeStatus("published", 3))).toBe("phenomenon_without_index_color_stops");
+    expect(codeOf(saved("archived", {}, 7, null).changeStatus("published", 3))).toBe("phenomenon_without_index_color_stops");
+    expect(codeOf(saved("published", {}, 7, null).changeStatus("archived", 3))).toBe("ok");
   });
 });

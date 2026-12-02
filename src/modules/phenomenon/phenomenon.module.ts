@@ -14,6 +14,8 @@ import { PhenomenonIndexScheduler } from "./database/phenomenon-index.scheduler.
 import { PhenomenonReader } from "./database/phenomenon.reader.js";
 import { PhenomenonRepository } from "./database/phenomenon.repository.js";
 import { PHENOMENON_INDEX_CALCULATOR, PHENOMENON_INDEX_SCHEDULER, PHENOMENON_REPOSITORY } from "./phenomenon.di-tokens.js";
+import { GetPhenomenonIndexHttpController } from "./queries/get-phenomenon-index/get-phenomenon-index.http.controller.js";
+import { GetPhenomenonIndexQueryHandler } from "./queries/get-phenomenon-index/get-phenomenon-index.query-handler.js";
 import { GetPhenomenonHttpController } from "./queries/get-phenomenon/get-phenomenon.http.controller.js";
 import { GetPhenomenonQueryHandler } from "./queries/get-phenomenon/get-phenomenon.query-handler.js";
 import { ListPhenomenaHttpController } from "./queries/list-phenomena/list-phenomena.http.controller.js";
@@ -24,6 +26,7 @@ import { ListPhenomenaQueryHandler } from "./queries/list-phenomena/list-phenome
   controllers: [
     ListPhenomenaHttpController,
     GetPhenomenonHttpController,
+    GetPhenomenonIndexHttpController,
     CreatePhenomenonHttpController,
     UpdatePhenomenonHttpController,
     ChangePhenomenonStatusHttpController,
@@ -36,6 +39,7 @@ import { ListPhenomenaQueryHandler } from "./queries/list-phenomena/list-phenome
     PhenomenonIndexJobs,
     ListPhenomenaQueryHandler,
     GetPhenomenonQueryHandler,
+    GetPhenomenonIndexQueryHandler,
     CreatePhenomenonService,
     UpdatePhenomenonService,
     ChangePhenomenonStatusService,

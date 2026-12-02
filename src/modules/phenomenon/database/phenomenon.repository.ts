@@ -24,6 +24,7 @@ export class PhenomenonRepository implements PhenomenonRepositoryPort {
         refresh_interval_minutes: phenomenon.refreshIntervalMinutes,
         category_id: phenomenon.categoryId,
         previous_index_weight_percent: phenomenon.previousIndexWeightPercent,
+        index_color_stops: phenomenon.indexColorStops,
       })
       .returning("id")
       .executeTakeFirstOrThrow();
@@ -48,6 +49,7 @@ export class PhenomenonRepository implements PhenomenonRepositoryPort {
         refresh_interval_minutes: props.refreshIntervalMinutes,
         category_id: props.categoryId,
         previous_index_weight_percent: props.previousIndexWeightPercent,
+        index_color_stops: props.indexColorStops,
         revision: props.revision,
         updated_at: sql`now()`,
       })
