@@ -5,6 +5,7 @@ import type { Schemas } from "../src/libs/api/contract.js";
 import { signInAs } from "./support/accounts.js";
 import { startTestApp } from "./support/app.js";
 import { createCategory } from "./support/categories.js";
+import { giveColorStops } from "./support/phenomena.js";
 
 // grace is the admin who defines phenomena, heidi an analyst and ivan a plain user. No other
 // spec creates phenomena, but tests here only assert on the ones they create themselves.
@@ -72,18 +73,21 @@ describe("phenomena", () => {
   const create = async (body: Definition = definition()): Promise<Phenomenon> =>
     (await http().post("/phenomena").auth(admin, { type: "bearer" }).send(body).expect(201)).body as Phenomenon;
 
-  const publish = async (phenomenon: Phenomenon): Promise<Phenomenon> =>
-    (
+  /** Gives it color stops first, which publishing needs, so it ends two revisions later. */
+  const publish = async (phenomenon: Phenomenon): Promise<Phenomenon> => {
+    const ready = await giveColorStops(app, admin, phenomenon);
+    return (
       await http()
         .put(`/phenomena/${phenomenon.id}/status`)
         .auth(admin, { type: "bearer" })
-        .send({ baseRevision: phenomenon.revision, status: "published" })
+        .send({ baseRevision: ready.revision, status: "published" })
         .expect(200)
     ).body as Phenomenon;
+  };
 
   const update = (
     phenomenon: Phenomenon,
-    body: Definition & { refreshIntervalMinutes?: number; previousIndexWeightPercent?: number | null },
+    body: Definition & { refreshIntervalMinutes?: number; previousIndexWeightPercent?: number | null; indexColorStops?: number[] | null },
     token = admin,
   ) =>
     http()
@@ -278,6 +282,38 @@ describe("phenomena", () => {
       expect(read.body).toEqual(created);
     });
 
+    it("saves index color stops, keeps them when a change leaves them out, and clears them on a draft with null", async () => {
+      const created = await create();
+      expect(created.indexColorStops).toBeNull();
+      const painted = (await update(created, { ...definition(), indexColorStops: [100, 50.5, -3] }).expect(200)).body as Phenomenon;
+      expect(painted).toMatchObject({ indexColorStops: [100, 50.5, -3], revision: 2 });
+
+      const renamed = (await update(painted, definition({ name: "Renamed only" })).expect(200)).body as Phenomenon;
+      expect(renamed).toMatchObject({ name: "Renamed only", indexColorStops: [100, 50.5, -3], revision: 3 });
+
+      const cleared = await update(renamed, { ...definition(), indexColorStops: null }).expect(200);
+      expect(cleared.body).toMatchObject({ indexColorStops: null, revision: 4 });
+    });
+
+    it("refuses index color stops that are not strictly monotonic, or fewer than 2 or more than 7, changing nothing", async () => {
+      const created = await create();
+      const monotonic = await update(created, { ...definition(), indexColorStops: [0, 10, 5] }).expect(400);
+      expect(monotonic.body).toMatchObject({ code: "invalid_index_color_stops", details: { path: "/indexColorStops" } });
+      for (const indexColorStops of [[1], [1, 2, 3, 4, 5, 6, 7, 8]]) {
+        const response = await update(created, { ...definition(), indexColorStops }).expect(400);
+        expect(response.body).toMatchObject({ code: "invalid_request" });
+      }
+
+      const read = await http().get(`/phenomena/${created.id}`).auth(admin, { type: "bearer" }).expect(200);
+      expect(read.body).toEqual(created);
+    });
+
+    it("refuses to clear the index color stops of a published phenomenon", async () => {
+      const published = await publish(await create());
+      const response = await update(published, { ...definition(), indexColorStops: null }).expect(400);
+      expect(response.body).toMatchObject({ code: "phenomenon_without_index_color_stops", details: { path: "/indexColorStops" } });
+    });
+
     it("refuses a change made against an older revision", async () => {
       const created = await create();
       await update(created, definition({ name: "First" })).expect(200);
@@ -333,17 +369,23 @@ describe("phenomena", () => {
 
     it("publishes, archives and republishes", async () => {
       const published = await publish(await create());
-      expect(published).toMatchObject({ status: "published", revision: 2 });
+      expect(published).toMatchObject({ status: "published", revision: 3 });
       const archived = (await changeStatus(published, "archived").expect(200)).body as Phenomenon;
       expect(archived.status).toBe("archived");
       await http().get(`/phenomena/${archived.id}`).expect(404);
-      expect((await changeStatus(archived, "published").expect(200)).body).toMatchObject({ status: "published", revision: 4 });
+      expect((await changeStatus(archived, "published").expect(200)).body).toMatchObject({ status: "published", revision: 5 });
     });
 
     it("refuses to publish a function with a blank", async () => {
       const created = await create(definition({ weightingFunction: { kind: "operation", operator: "divide", left: { kind: "aggregate", function: "count" }, right: { kind: "blank" } } }));
       const response = await changeStatus(created, "published").expect(400);
       expect(response.body).toMatchObject({ code: "incomplete_weighting_function", details: { path: "/weightingFunction/right" } });
+    });
+
+    it("refuses to publish without index color stops", async () => {
+      const created = await create();
+      const response = await changeStatus(created, "published").expect(400);
+      expect(response.body).toMatchObject({ code: "phenomenon_without_index_color_stops", details: { path: "/indexColorStops" } });
     });
 
     it("refuses a transition the life of a phenomenon does not have", async () => {

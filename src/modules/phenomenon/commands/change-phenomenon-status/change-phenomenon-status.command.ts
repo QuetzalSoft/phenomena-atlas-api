@@ -7,6 +7,7 @@ import type {
   PhenomenonNotFoundError,
   PhenomenonRevisionConflictError,
   PhenomenonWithoutCategoryError,
+  PhenomenonWithoutIndexColorStopsError,
 } from "../../domain/phenomenon.errors.js";
 
 export type ChangePhenomenonStatusError =
@@ -14,7 +15,8 @@ export type ChangePhenomenonStatusError =
   | PhenomenonRevisionConflictError
   | InvalidStatusTransitionError
   | IncompleteWeightingFunctionError
-  | PhenomenonWithoutCategoryError;
+  | PhenomenonWithoutCategoryError
+  | PhenomenonWithoutIndexColorStopsError;
 
 /** Publishes, archives or republishes a phenomenon. */
 export class ChangePhenomenonStatusCommand extends Command<Result<void, ChangePhenomenonStatusError>> {

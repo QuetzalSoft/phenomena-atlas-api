@@ -25,7 +25,11 @@ export class UpdatePhenomenonHttpController {
         id,
         body.baseRevision,
         definitionFromRequest(body),
-        { refreshIntervalMinutes: body.refreshIntervalMinutes, previousIndexWeightPercent: body.previousIndexWeightPercent },
+        {
+          refreshIntervalMinutes: body.refreshIntervalMinutes,
+          previousIndexWeightPercent: body.previousIndexWeightPercent,
+          indexColorStops: body.indexColorStops,
+        },
         body.categoryId,
       ),
     );

@@ -2,11 +2,13 @@ import { err, ok, type Result } from "neverthrow";
 import { type Characteristic, checkCharacteristics } from "./characteristic.js";
 import {
   IncompleteWeightingFunctionError,
+  InvalidIndexColorStopsError,
   InvalidStatusTransitionError,
   type PhenomenonDefinitionError,
   PhenomenonNotDraftError,
   PhenomenonRevisionConflictError,
   PhenomenonWithoutCategoryError,
+  PhenomenonWithoutIndexColorStopsError,
 } from "./phenomenon.errors.js";
 import { checkWeightingFunction, findBlank, type WeightingExpression } from "./weighting-expression.js";
 
@@ -24,15 +26,20 @@ export interface PhenomenonDefinition {
 export const DEFAULT_REFRESH_INTERVAL_MINUTES = 60;
 
 /**
- * How a phenomenon's index is recomputed. Not part of the definition an admin sends on
- * creation, so a new phenomenon always starts with the defaults. Their ranges are checked by
- * the contract and the database, not here.
+ * How a phenomenon's index is recomputed and painted. Not part of the definition an admin
+ * sends on creation, so a new phenomenon always starts with the defaults. Their ranges and
+ * lengths are checked by the contract and the database, not here.
  */
 export interface IndexSettings {
   /** In whole minutes. ADR 0015. */
   refreshIntervalMinutes: number;
   /** How much of the previous index each computation keeps, in percent; null when not smoothed. ADR 0021. */
   previousIndexWeightPercent: number | null;
+  /**
+   * Where the map turns from green to red, strictly increasing or strictly decreasing; null
+   * for none, which only a draft may have. ADR 0022.
+   */
+  indexColorStops: number[] | null;
 }
 
 /**
@@ -82,6 +89,7 @@ export class Phenomenon {
       ...definition,
       refreshIntervalMinutes: DEFAULT_REFRESH_INTERVAL_MINUTES,
       previousIndexWeightPercent: null,
+      indexColorStops: null,
       categoryId,
     }));
   }
@@ -109,8 +117,8 @@ export class Phenomenon {
   /**
    * Replaces the definition as a whole, if it was made against the latest revision. The index
    * settings and the category are the exceptions: when undefined, the current one is kept, so
-   * a client that does not know about them cannot reset them. A null category leaves the
-   * phenomenon without one, which only a draft may be.
+   * a client that does not know about them cannot reset them. A null category or null color
+   * stops leave the phenomenon without them, which only a draft may be.
    */
   redefine(
     definition: PhenomenonDefinition,
@@ -129,6 +137,13 @@ export class Phenomenon {
     if (category === null && this.props.status !== "draft") {
       return err(new PhenomenonWithoutCategoryError());
     }
+    const stops = settings.indexColorStops === undefined ? this.props.indexColorStops : settings.indexColorStops;
+    if (stops !== null && !isStrictlyMonotonic(stops)) {
+      return err(new InvalidIndexColorStopsError());
+    }
+    if (stops === null && this.props.status !== "draft") {
+      return err(new PhenomenonWithoutIndexColorStopsError());
+    }
     this.props = {
       ...this.props,
       ...definition,
@@ -136,6 +151,7 @@ export class Phenomenon {
       // Null is a value here: it stops smoothing.
       previousIndexWeightPercent:
         settings.previousIndexWeightPercent === undefined ? this.props.previousIndexWeightPercent : settings.previousIndexWeightPercent,
+      indexColorStops: stops === null ? null : [...stops],
       categoryId: category,
       revision: this.props.revision + 1,
     };
@@ -143,16 +159,20 @@ export class Phenomenon {
   }
 
   /**
-   * Publishes, archives or republishes. Publishing needs a function with no blank and a
-   * category. Archiving does not, so that a phenomenon published before categories existed
-   * can still be archived.
+   * Publishes, archives or republishes. Publishing needs a function with no blank, a category
+   * and index color stops. Archiving does not, so that a phenomenon published before
+   * categories or color stops existed can still be archived.
    */
   changeStatus(
     status: PhenomenonStatus,
     baseRevision: number,
   ): Result<
     void,
-    PhenomenonRevisionConflictError | InvalidStatusTransitionError | IncompleteWeightingFunctionError | PhenomenonWithoutCategoryError
+    | PhenomenonRevisionConflictError
+    | InvalidStatusTransitionError
+    | IncompleteWeightingFunctionError
+    | PhenomenonWithoutCategoryError
+    | PhenomenonWithoutIndexColorStopsError
   > {
     if (baseRevision !== this.props.revision) {
       return err(new PhenomenonRevisionConflictError());
@@ -167,6 +187,9 @@ export class Phenomenon {
     if (status === "published" && this.props.categoryId === null) {
       return err(new PhenomenonWithoutCategoryError());
     }
+    if (status === "published" && this.props.indexColorStops === null) {
+      return err(new PhenomenonWithoutIndexColorStopsError());
+    }
     this.props = { ...this.props, status, revision: this.props.revision + 1 };
     return ok(undefined);
   }
@@ -175,6 +198,12 @@ export class Phenomenon {
   checkDeletable(): Result<void, PhenomenonNotDraftError> {
     return this.props.status === "draft" ? ok(undefined) : err(new PhenomenonNotDraftError());
   }
+}
+
+/** Whether each stop is greater than the one before, or each is smaller. */
+function isStrictlyMonotonic(stops: readonly number[]): boolean {
+  const steps = stops.slice(1).map((stop, i) => stop - (stops[i] as number));
+  return steps.every((step) => step > 0) || steps.every((step) => step < 0);
 }
 
 function checkDefinition(
