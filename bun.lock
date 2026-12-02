@@ -9,7 +9,7 @@
         "@nestjs/core": "12.4.2",
         "@nestjs/cqrs": "12.1.2",
         "@nestjs/platform-express": "12.4.2",
-        "@quetzalsoft/phenomena-atlas-contract": "0.1.0-dev.8",
+        "@quetzalsoft/phenomena-atlas-contract": "0.1.0-dev.9",
         "compression": "1.8.2",
         "express": "5.3.0",
         "express-openapi-validator": "5.6.2",
@@ -208,7 +208,7 @@
 
     "@protobufjs/utf8": ["@protobufjs/utf8@1.1.2", "", {}, "sha512-b1UQwcEZ4yCnMCD8DAL1VlbvBJE9/IX4FTIp7BG1xYpf29SLazLSrqUkj4w7Y5y7cCVP6E5tcqqcI0xemPkHug=="],
 
-    "@quetzalsoft/phenomena-atlas-contract": ["@quetzalsoft/phenomena-atlas-contract@0.1.0-dev.8", "https://npm.pkg.github.com/download/@quetzalsoft/phenomena-atlas-contract/0.1.0-dev.8/3793d7ff3bb9a2e2a367f13073767695db4b2463", {}, "sha512-4/My6jG4dsUQmWaV6d9r0iZY1AKmESErckEPreopdLQ0zSL0basC9+Y2yTMCNuFpFFc6jlGnsJsN2pvGvKx1uA=="],
+    "@quetzalsoft/phenomena-atlas-contract": ["@quetzalsoft/phenomena-atlas-contract@0.1.0-dev.9", "https://npm.pkg.github.com/download/@quetzalsoft/phenomena-atlas-contract/0.1.0-dev.9/ac239946999744ae97408d71c90cbc391bfd0a15", {}, "sha512-23nrUaPvVbA1U+7Zq2rpU5ljKbT/u/0ekL8u+pOMp6SCZZ3TgxNOcXWMpV5bizqn2aCzJBUWQk4njsJXRfAbRA=="],
 
     "@react-router/node": ["@react-router/node@8.5.3", "", { "dependencies": { "@remix-run/node-fetch-server": "^0.14.1" }, "peerDependencies": { "react-router": "8.5.3", "typescript": "^5.1.0 || ^6.0.0 || ^7.0.0" }, "optionalPeers": ["typescript"] }, "sha512-QqrRKldHLGzcbbZQVPbLSQHLSGG/G3TbqqtQSiEBgViFQQik9d1BmnM9L95yT1q+bhHhbVlxa3Qovvq2JbF6Pw=="],
 
