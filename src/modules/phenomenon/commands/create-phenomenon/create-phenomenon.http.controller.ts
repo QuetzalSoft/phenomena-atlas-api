@@ -16,7 +16,7 @@ export class CreatePhenomenonHttpController {
   @Post("phenomena")
   @HttpCode(201)
   async createPhenomenon(@Body() body: Schemas["PhenomenonDefinition"]): Promise<Schemas["Phenomenon"]> {
-    const result = await this.commandBus.execute(new CreatePhenomenonCommand(definitionFromRequest(body)));
+    const result = await this.commandBus.execute(new CreatePhenomenonCommand(definitionFromRequest(body), body.categoryId ?? null));
     if (result.isErr()) {
       throw phenomenonHttpError(result.error);
     }

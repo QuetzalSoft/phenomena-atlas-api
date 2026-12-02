@@ -1,3 +1,4 @@
+import { CategoryReader } from "../src/modules/category/category.public.js";
 import { type Kysely, sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase, type Database } from "../src/libs/db/database.js";
@@ -44,7 +45,7 @@ async function isolated(name: string, { workers }: { workers: boolean }) {
     changeStatus: (id: number, baseRevision: number, status: "published" | "archived") =>
       new ChangePhenomenonStatusService(repository, scheduler).execute(new ChangePhenomenonStatusCommand(id, baseRevision, status)),
     update: (id: number, baseRevision: number, refreshIntervalMinutes?: number, name = "Gender violence") =>
-      new UpdatePhenomenonService(repository, scheduler).execute(new UpdatePhenomenonCommand(id, baseRevision, definition(name), refreshIntervalMinutes)),
+      new UpdatePhenomenonService(repository, scheduler, new CategoryReader(transactions)).execute(new UpdatePhenomenonCommand(id, baseRevision, definition(name), refreshIntervalMinutes)),
     close: async () => {
       await queue.stop();
       await db.destroy();

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Schemas } from "../src/libs/api/contract.js";
 import { signInAs } from "./support/accounts.js";
 import { startTestApp } from "./support/app.js";
+import { createCategory } from "./support/categories.js";
 
 // grace is the admin who defines phenomena, heidi an analyst and ivan a plain user. No other
 // spec creates phenomena, but tests here only assert on the ones they create themselves.
@@ -39,8 +40,12 @@ const perThousand: Schemas["WeightingExpression"] = {
   right: { kind: "number", value: 1000 },
 };
 
+// Set once the app is up: publishing needs a category.
+let categoryId: number;
+
 const definition = (overrides: Partial<Definition> = {}): Definition => ({
   name: "Gender violence",
+  categoryId,
   description: "Reports of gender violence in the metropolitan area.",
   characteristics: [victims, severity, weapon],
   weightingFunction: perThousand,
@@ -57,6 +62,7 @@ describe("phenomena", () => {
   beforeAll(async () => {
     app = await startTestApp();
     [admin, analyst, user] = [await signInAs("grace", "admin"), await signInAs("heidi", "analyst"), await signInAs("ivan", "user")];
+    categoryId = (await createCategory(app, admin, "Phenomena tests")).id;
   });
 
   afterAll(async () => {

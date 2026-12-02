@@ -49,6 +49,17 @@ export const weapon: ChoiceCharacteristic = {
   ],
 };
 
+/** The category every phenomenon here is in, created on first use, by its id. */
+async function testCategory(db: Kysely<Database>): Promise<number> {
+  await db
+    .insertInto("category")
+    .values({ name: "Index tests", name_key: "index tests", description: "" })
+    .onConflict((conflict) => conflict.column("name_key").doNothing())
+    .execute();
+  const { id } = await db.selectFrom("category").select("id").where("name_key", "=", "index tests").executeTakeFirstOrThrow();
+  return id;
+}
+
 export const count: WeightingExpression = { kind: "aggregate", function: "count" };
 export const of = (fn: AggregateFunction, key: string): WeightingExpression => ({ kind: "aggregate", function: fn, characteristicKey: key });
 export const number = (value: number): WeightingExpression => ({ kind: "number", value });
@@ -60,7 +71,7 @@ export const operation = (operator: WeightingOperator, left: WeightingExpression
   right,
 });
 
-/** A phenomenon with those characteristics, `victims` alone by default, by its id. */
+/** A phenomenon with those characteristics, `victims` alone by default, in a category, by its id. */
 export async function insertPhenomenon(
   db: Kysely<Database>,
   weightingFunction: WeightingExpression,
@@ -70,6 +81,7 @@ export async function insertPhenomenon(
     characteristics = [victims],
   }: { status?: "draft" | "published" | "archived"; revision?: number; characteristics?: Characteristic[] } = {},
 ): Promise<number> {
+  const categoryId = await testCategory(db);
   const { id } = await db
     .insertInto("phenomenon")
     .values({
@@ -80,6 +92,7 @@ export async function insertPhenomenon(
       weighting_function: JSON.stringify(weightingFunction),
       revision,
       refresh_interval_minutes: 60,
+      category_id: categoryId,
     })
     .returning("id")
     .executeTakeFirstOrThrow();
