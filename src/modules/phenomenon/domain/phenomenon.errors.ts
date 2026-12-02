@@ -123,6 +123,22 @@ export class IncompleteWeightingFunctionError extends PhenomenonDefinitionError 
   }
 }
 
+export class UnknownCategoryError extends PhenomenonDefinitionError {
+  readonly code = "unknown_category";
+
+  constructor() {
+    super("There is no category with that id.", { path: "/categoryId" });
+  }
+}
+
+export class PhenomenonWithoutCategoryError extends PhenomenonDefinitionError {
+  readonly code = "phenomenon_without_category";
+
+  constructor() {
+    super("A published or archived phenomenon needs a category. Only a draft may have none.", { path: "/categoryId" });
+  }
+}
+
 export class PhenomenonNotFoundError extends Error {
   readonly code = "phenomenon_not_found";
 

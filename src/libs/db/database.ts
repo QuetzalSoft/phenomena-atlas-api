@@ -8,6 +8,7 @@ import { Pool } from "pg";
  */
 export interface Database {
   account: AccountTable;
+  category: CategoryTable;
   incident_report: IncidentReportTable;
   municipality: MunicipalityTable;
   partition_version: PartitionVersionTable;
@@ -53,9 +54,20 @@ export interface RegionStateTable {
   geometry: GeometryColumn;
 }
 
+/** See database/migrations/20261202130000_create_category.ts. */
+export interface CategoryTable {
+  id: ColumnType<number, never, never>;
+  name: string;
+  /** The name as names are compared. See categoryNameKey. */
+  name_key: string;
+  description: string;
+  created_at: ColumnType<Date, never, never>;
+  updated_at: ColumnType<Date, never, Date | string>;
+}
+
 /**
- * See database/migrations/20261115120000_create_phenomenon.ts and
- * 20261124120000_add_phenomenon_refresh_interval.ts.
+ * See database/migrations/20261115120000_create_phenomenon.ts,
+ * 20261124120000_add_phenomenon_refresh_interval.ts and 20261202130000_create_category.ts.
  */
 export interface PhenomenonTable {
   id: ColumnType<number, never, never>;
@@ -68,6 +80,8 @@ export interface PhenomenonTable {
   revision: ColumnType<number, number | undefined, number>;
   /** No default in the database: a new phenomenon's 60 comes from the domain. */
   refresh_interval_minutes: ColumnType<number, number, number | undefined>;
+  /** NULL only for a draft, or a phenomenon saved before categories existed. */
+  category_id: ColumnType<number | null, number | null | undefined, number | null>;
   created_at: ColumnType<Date, never, never>;
   updated_at: ColumnType<Date, never, Date | string>;
 }

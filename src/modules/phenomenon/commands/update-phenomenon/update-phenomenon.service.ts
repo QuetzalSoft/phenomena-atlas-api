@@ -1,12 +1,14 @@
 import { Inject } from "@nestjs/common";
 import { CommandHandler, type ICommandHandler } from "@nestjs/cqrs";
 import { err, ok, type Result } from "neverthrow";
+import { CategoryReader } from "../../../category/category.public.js";
 import type { PhenomenonIndexSchedulerPort } from "../../database/phenomenon-index.scheduler.port.js";
 import type { PhenomenonRepositoryPort } from "../../database/phenomenon.repository.port.js";
 import {
   type PhenomenonDefinitionError,
   PhenomenonNotFoundError,
   type PhenomenonRevisionConflictError,
+  UnknownCategoryError,
 } from "../../domain/phenomenon.errors.js";
 import { PHENOMENON_INDEX_SCHEDULER, PHENOMENON_REPOSITORY } from "../../phenomenon.di-tokens.js";
 import { UpdatePhenomenonCommand } from "./update-phenomenon.command.js";
@@ -16,6 +18,7 @@ export class UpdatePhenomenonService implements ICommandHandler<UpdatePhenomenon
   constructor(
     @Inject(PHENOMENON_REPOSITORY) private readonly phenomena: PhenomenonRepositoryPort,
     @Inject(PHENOMENON_INDEX_SCHEDULER) private readonly indexes: PhenomenonIndexSchedulerPort,
+    private readonly categories: CategoryReader,
   ) {}
 
   execute({
@@ -23,6 +26,7 @@ export class UpdatePhenomenonService implements ICommandHandler<UpdatePhenomenon
     baseRevision,
     definition,
     refreshIntervalMinutes,
+    categoryId,
   }: UpdatePhenomenonCommand): Promise<Result<void, PhenomenonDefinitionError | PhenomenonNotFoundError | PhenomenonRevisionConflictError>> {
     // Nothing is written before the checks pass, so a refusal needs no rollback.
     return this.phenomena.transaction(async () => {
@@ -31,9 +35,13 @@ export class UpdatePhenomenonService implements ICommandHandler<UpdatePhenomenon
         return err(new PhenomenonNotFoundError());
       }
       const previousInterval = phenomenon.refreshIntervalMinutes;
-      const redefined = phenomenon.redefine(definition, baseRevision, refreshIntervalMinutes);
+      const redefined = phenomenon.redefine(definition, baseRevision, refreshIntervalMinutes, categoryId);
       if (redefined.isErr()) {
         return err(redefined.error);
+      }
+      // Held until the transaction ends, so the category cannot be deleted before the save.
+      if (typeof categoryId === "number" && !(await this.categories.existsShared(categoryId))) {
+        return err(new UnknownCategoryError());
       }
       await this.phenomena.save(phenomenon);
       // Only a published phenomenon has a schedule and an index. Any change to it is

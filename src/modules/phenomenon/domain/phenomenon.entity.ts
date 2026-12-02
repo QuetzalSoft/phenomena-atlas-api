@@ -6,6 +6,7 @@ import {
   type PhenomenonDefinitionError,
   PhenomenonNotDraftError,
   PhenomenonRevisionConflictError,
+  PhenomenonWithoutCategoryError,
 } from "./phenomenon.errors.js";
 import { checkWeightingFunction, findBlank, type WeightingExpression } from "./weighting-expression.js";
 
@@ -28,6 +29,8 @@ export const DEFAULT_REFRESH_INTERVAL_MINUTES = 60;
  */
 export interface NewPhenomenon extends PhenomenonDefinition {
   refreshIntervalMinutes: number;
+  /** The category's id, or null for none, which only a draft may have. ADR 0020 in the system repository. */
+  categoryId: number | null;
 }
 
 export interface PhenomenonProps extends PhenomenonDefinition {
@@ -36,6 +39,12 @@ export interface PhenomenonProps extends PhenomenonDefinition {
   revision: number;
   /** In whole minutes. Its range is checked by the contract and the database, not here. */
   refreshIntervalMinutes: number;
+  /**
+   * The category's id, or null for none. Only a draft may have none, but phenomena saved
+   * before categories existed have none whatever their status, until an admin gives them one.
+   * That the category exists is checked by the service and the database, not here.
+   */
+  categoryId: number | null;
 }
 
 /** The status changes allowed, by current status. Nothing goes back to draft. */
@@ -53,13 +62,14 @@ export class Phenomenon {
   private constructor(private props: PhenomenonProps) {}
 
   /**
-   * Checks a new phenomenon's definition. It starts as a draft, which may hold blanks, with
-   * the default refresh interval.
+   * Checks a new phenomenon's definition. It starts as a draft, which may hold blanks and
+   * have no category, with the default refresh interval.
    */
-  static checkNew(definition: PhenomenonDefinition): Result<NewPhenomenon, PhenomenonDefinitionError> {
+  static checkNew(definition: PhenomenonDefinition, categoryId: number | null = null): Result<NewPhenomenon, PhenomenonDefinitionError> {
     return checkDefinition(definition, [], "draft").map(() => ({
       ...definition,
       refreshIntervalMinutes: DEFAULT_REFRESH_INTERVAL_MINUTES,
+      categoryId,
     }));
   }
 
@@ -85,13 +95,15 @@ export class Phenomenon {
 
   /**
    * Replaces the definition as a whole, if it was made against the latest revision. The
-   * refresh interval is the exception: when none is given the current one is kept, so a
-   * client that does not know about it cannot reset it.
+   * refresh interval and the category are the exceptions: when undefined, the current one is
+   * kept, so a client that does not know about them cannot reset them. A null category
+   * leaves the phenomenon without one, which only a draft may be.
    */
   redefine(
     definition: PhenomenonDefinition,
     baseRevision: number,
     refreshIntervalMinutes?: number,
+    categoryId?: number | null,
   ): Result<void, PhenomenonDefinitionError | PhenomenonRevisionConflictError> {
     if (baseRevision !== this.props.revision) {
       return err(new PhenomenonRevisionConflictError());
@@ -100,20 +112,32 @@ export class Phenomenon {
     if (checked.isErr()) {
       return err(checked.error);
     }
+    const category = categoryId === undefined ? this.props.categoryId : categoryId;
+    if (category === null && this.props.status !== "draft") {
+      return err(new PhenomenonWithoutCategoryError());
+    }
     this.props = {
       ...this.props,
       ...definition,
       refreshIntervalMinutes: refreshIntervalMinutes ?? this.props.refreshIntervalMinutes,
+      categoryId: category,
       revision: this.props.revision + 1,
     };
     return ok(undefined);
   }
 
-  /** Publishes, archives or republishes. Publishing needs a function with no blank. */
+  /**
+   * Publishes, archives or republishes. Publishing needs a function with no blank and a
+   * category. Archiving does not, so that a phenomenon published before categories existed
+   * can still be archived.
+   */
   changeStatus(
     status: PhenomenonStatus,
     baseRevision: number,
-  ): Result<void, PhenomenonRevisionConflictError | InvalidStatusTransitionError | IncompleteWeightingFunctionError> {
+  ): Result<
+    void,
+    PhenomenonRevisionConflictError | InvalidStatusTransitionError | IncompleteWeightingFunctionError | PhenomenonWithoutCategoryError
+  > {
     if (baseRevision !== this.props.revision) {
       return err(new PhenomenonRevisionConflictError());
     }
@@ -123,6 +147,9 @@ export class Phenomenon {
     const blank = status === "published" ? findBlank(this.props.weightingFunction) : undefined;
     if (blank !== undefined) {
       return err(new IncompleteWeightingFunctionError(blank));
+    }
+    if (status === "published" && this.props.categoryId === null) {
+      return err(new PhenomenonWithoutCategoryError());
     }
     this.props = { ...this.props, status, revision: this.props.revision + 1 };
     return ok(undefined);

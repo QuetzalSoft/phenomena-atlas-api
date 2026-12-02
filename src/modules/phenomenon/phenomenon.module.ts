@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { CategoryModule } from "../category/category.public.js";
 import { ChangePhenomenonStatusHttpController } from "./commands/change-phenomenon-status/change-phenomenon-status.http.controller.js";
 import { ChangePhenomenonStatusService } from "./commands/change-phenomenon-status/change-phenomenon-status.service.js";
 import { CreatePhenomenonHttpController } from "./commands/create-phenomenon/create-phenomenon.http.controller.js";
@@ -19,6 +20,7 @@ import { ListPhenomenaHttpController } from "./queries/list-phenomena/list-pheno
 import { ListPhenomenaQueryHandler } from "./queries/list-phenomena/list-phenomena.query-handler.js";
 
 @Module({
+  imports: [CategoryModule],
   controllers: [
     ListPhenomenaHttpController,
     GetPhenomenonHttpController,
