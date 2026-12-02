@@ -45,7 +45,7 @@ const saved = (
     status,
     revision: 3,
     refreshIntervalMinutes: 120,
-    previousIndexWeightPercent: 40,
+    indexSmoothing: { halfLifeMinutes: 90, restValue: 0 },
     indexColorStops,
     categoryId,
     ...definition(overrides),
@@ -60,7 +60,7 @@ describe("a new phenomenon", () => {
   });
 
   it("starts with a refresh interval of 60 minutes and an index that is not smoothed", () => {
-    expect(Phenomenon.checkNew(definition())._unsafeUnwrap()).toMatchObject({ refreshIntervalMinutes: 60, previousIndexWeightPercent: null });
+    expect(Phenomenon.checkNew(definition())._unsafeUnwrap()).toMatchObject({ refreshIntervalMinutes: 60, indexSmoothing: null });
   });
 
   it("may start with no characteristics and a blank function", () => {
@@ -145,31 +145,31 @@ describe("redefining a phenomenon", () => {
   it("keeps the index settings when none is given", () => {
     const phenomenon = saved();
     expect(codeOf(phenomenon.redefine(definition(), 3))).toBe("ok");
-    expect(phenomenon.toProps()).toMatchObject({ refreshIntervalMinutes: 120, previousIndexWeightPercent: 40, revision: 4 });
+    expect(phenomenon.toProps()).toMatchObject({ refreshIntervalMinutes: 120, indexSmoothing: { halfLifeMinutes: 90, restValue: 0 }, revision: 4 });
   });
 
   it("changes the index settings that are given, keeping the others, increasing the revision once", () => {
     const interval = saved();
     expect(codeOf(interval.redefine(definition(), 3, { refreshIntervalMinutes: 15 }))).toBe("ok");
-    expect(interval.toProps()).toMatchObject({ refreshIntervalMinutes: 15, previousIndexWeightPercent: 40, revision: 4 });
+    expect(interval.toProps()).toMatchObject({ refreshIntervalMinutes: 15, indexSmoothing: { halfLifeMinutes: 90, restValue: 0 }, revision: 4 });
 
-    const weight = saved();
-    expect(codeOf(weight.redefine(definition(), 3, { previousIndexWeightPercent: 75 }))).toBe("ok");
-    expect(weight.toProps()).toMatchObject({ refreshIntervalMinutes: 120, previousIndexWeightPercent: 75, revision: 4 });
+    const smoothing = saved();
+    expect(codeOf(smoothing.redefine(definition(), 3, { indexSmoothing: { halfLifeMinutes: 1440, restValue: 2.5 } }))).toBe("ok");
+    expect(smoothing.toProps()).toMatchObject({ refreshIntervalMinutes: 120, indexSmoothing: { halfLifeMinutes: 1440, restValue: 2.5 }, revision: 4 });
   });
 
-  it("stops smoothing when the weight is null", () => {
+  it("stops smoothing when the smoothing is null", () => {
     const phenomenon = saved();
-    expect(codeOf(phenomenon.redefine(definition(), 3, { previousIndexWeightPercent: null }))).toBe("ok");
-    expect(phenomenon.toProps()).toMatchObject({ previousIndexWeightPercent: null, revision: 4 });
+    expect(codeOf(phenomenon.redefine(definition(), 3, { indexSmoothing: null }))).toBe("ok");
+    expect(phenomenon.toProps()).toMatchObject({ indexSmoothing: null, revision: 4 });
   });
 
   it("refuses new index settings made against an older revision, keeping the current ones", () => {
     const phenomenon = saved();
-    expect(codeOf(phenomenon.redefine(definition(), 2, { refreshIntervalMinutes: 15, previousIndexWeightPercent: 75 }))).toBe(
+    expect(codeOf(phenomenon.redefine(definition(), 2, { refreshIntervalMinutes: 15, indexSmoothing: { halfLifeMinutes: 5, restValue: 1 } }))).toBe(
       "phenomenon_revision_conflict",
     );
-    expect(phenomenon.toProps()).toMatchObject({ refreshIntervalMinutes: 120, previousIndexWeightPercent: 40, revision: 3 });
+    expect(phenomenon.toProps()).toMatchObject({ refreshIntervalMinutes: 120, indexSmoothing: { halfLifeMinutes: 90, restValue: 0 }, revision: 3 });
   });
 
   it("refuses to remove a saved characteristic", () => {

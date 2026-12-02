@@ -15,7 +15,7 @@ export const phenomenonIndexLockSpace = 4_203_312;
 
 /**
  * Recomputes a phenomenon's index and stores it as its last computation, saving a copy in the
- * index history. See ADR 0016, ADR 0021 and ADR 0023 in the system repository.
+ * index history. See ADR 0016, ADR 0021, ADR 0023 and ADR 0024 in the system repository.
  *
  * Reads the incident report and region tables directly, in one read-only query: an explicit
  * exception to the rule that modules reach each other only through events or a facade,
@@ -56,10 +56,11 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
    * the open transaction or in one of its own. Readers see the previous computation complete
    * until it commits, and a failure leaves the previous one in place.
    *
-   * A smoothed phenomenon (ADR 0021) blends the values computed from the reports filed since
-   * its previous computation with the previous values, as long as that computation used the
-   * same partition version and weighting key; otherwise, and when it is not smoothed, the
-   * values are computed from every report. A smoothed phenomenon whose revision changed in a
+   * A smoothed phenomenon (ADR 0021, ADR 0024) blends the values computed from the reports
+   * filed since its previous computation with the previous values, keeping half of them per
+   * half-life elapsed, as long as that computation used the same partition version and
+   * weighting key; otherwise, and when it is not smoothed, the values are computed from every
+   * report. A smoothed phenomenon whose revision changed in a
    * way that leaves both alone only records the new revision, so that renaming it does not
    * move its map.
    *
@@ -76,7 +77,7 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
       // that commits meanwhile queues another computation, which waits for this one.
       const phenomenon = await this.db
         .selectFrom("phenomenon")
-        .select(["status", "revision", "characteristics", "weighting_function", "previous_index_weight_percent"])
+        .select(["status", "revision", "characteristics", "weighting_function", "index_half_life_minutes", "index_rest_value"])
         .where("id", "=", phenomenonId)
         .executeTakeFirst();
       if (phenomenon?.status !== "published") {
@@ -99,16 +100,18 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
       const weightingFunction = phenomenon.weighting_function as WeightingExpression;
       const characteristics = phenomenon.characteristics as Characteristic[];
       const key = weightingKey(weightingFunction, characteristics);
-      // The share of the previous index each region keeps, when smoothed.
-      const kept = phenomenon.previous_index_weight_percent === null ? undefined : phenomenon.previous_index_weight_percent / 100;
+      const smoothing =
+        phenomenon.index_half_life_minutes === null || phenomenon.index_rest_value === null
+          ? undefined
+          : { halfLifeMinutes: phenomenon.index_half_life_minutes, restValue: phenomenon.index_rest_value };
 
       const previous = await this.db
         .selectFrom("phenomenon_index_computation")
-        .select(["phenomenon_revision", "partition_version", "last_report_id", "weighting_key"])
+        .select(["computed_at", "phenomenon_revision", "partition_version", "last_report_id", "weighting_key"])
         .where("phenomenon_id", "=", phenomenonId)
         .executeTakeFirst();
       // A computation made before ADR 0021 has no key, so it is never continued.
-      const continued = kept !== undefined && previous?.weighting_key === key && previous.partition_version === version ? previous : undefined;
+      const continued = smoothing !== undefined && previous?.weighting_key === key && previous.partition_version === version ? previous : undefined;
 
       if (continued && continued.phenomenon_revision !== phenomenon.revision) {
         await this.db
@@ -145,7 +148,7 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
       const value = weightingSql(weightingFunction, characteristics, { report: "report", regionState: "current_region" });
       const values = valuesSql(phenomenonId, value, { after: continued?.last_report_id ?? null, upTo: lastReportId });
 
-      if (!continued || kept === undefined) {
+      if (!continued || smoothing === undefined) {
         await this.db.deleteFrom("phenomenon_index").where("phenomenon_id", "=", phenomenonId).execute();
         await sql`
           INSERT INTO phenomenon_index (phenomenon_id, region_id, value)
@@ -155,16 +158,19 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
         return "computed";
       }
 
+      // The share of the previous index each region keeps: half per half-life since the
+      // previous computation, measured with the database's clock, as computed_at is.
+      const kept = sql<number>`power(0.5::double precision, greatest(0, extract(epoch FROM now() - ${continued.computed_at}::timestamptz)) / ${smoothing.halfLifeMinutes * 60}::double precision)`;
       // The partition version is the previous computation's, so every current region already
-      // has a row. Where one side is undefined, the region keeps the other.
+      // has a row. An undefined new value is taken as the rest value; a region with no
+      // previous value takes the new one, and one with neither stays without index.
       await sql`
         UPDATE phenomenon_index
         SET value = CASE
           WHEN phenomenon_index.value IS NULL THEN computed.value
-          WHEN computed.value IS NULL THEN phenomenon_index.value
-          ELSE ${1 - kept}::double precision * computed.value + ${kept}::double precision * phenomenon_index.value
+          ELSE (1 - kept.share) * coalesce(computed.value, ${smoothing.restValue}::double precision) + kept.share * phenomenon_index.value
         END
-        FROM (${values}) AS computed
+        FROM (${values}) AS computed, (SELECT ${kept} AS share) AS kept
         WHERE phenomenon_index.phenomenon_id = ${phenomenonId} AND phenomenon_index.region_id = computed.region_id
       `.execute(this.db);
       await this.saveSnapshot(phenomenonId);

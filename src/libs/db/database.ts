@@ -84,8 +84,10 @@ export interface PhenomenonTable {
   refresh_interval_minutes: ColumnType<number, number, number | undefined>;
   /** NULL only for a draft, or a phenomenon saved before categories existed. */
   category_id: ColumnType<number | null, number | null | undefined, number | null>;
-  /** NULL: the index is not smoothed. */
-  previous_index_weight_percent: ColumnType<number | null, number | null | undefined, number | null | undefined>;
+  /** NULL, with index_rest_value: the index is not smoothed. */
+  index_half_life_minutes: ColumnType<number | null, number | null | undefined, number | null | undefined>;
+  /** NULL exactly when index_half_life_minutes is. */
+  index_rest_value: ColumnType<number | null, number | null | undefined, number | null | undefined>;
   /** NULL only for a draft, or a phenomenon saved before color stops existed. */
   index_color_stops: ColumnType<number[] | null, number[] | null | undefined, number[] | null | undefined>;
   created_at: ColumnType<Date, never, never>;
