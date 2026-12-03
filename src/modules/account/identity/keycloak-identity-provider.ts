@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { err, ok, type Result } from "neverthrow";
+import type { Locale } from "../../../libs/locale/locale.js";
 import { KEYCLOAK_ADMIN_OPTIONS, type KeycloakAdminOptions } from "../../../libs/identity/keycloak-admin-options.js";
 import type { ProfileEdit } from "../domain/account.entity.js";
 import {
@@ -62,6 +63,36 @@ export class KeycloakIdentityProvider implements IdentityProviderPort {
       return this.unavailable(`updating the user answered ${response.status}`, response.status);
     } catch (error) {
       this.logger.error(`Could not update an account in Keycloak: ${describe(error)}`);
+      return err(new AccountUpdateUnavailableError({ cause: error }));
+    }
+  }
+
+  async updateLocale(subject: string, locale: Locale): Promise<Result<void, AccountUpdateUnavailableError>> {
+    try {
+      const token = await this.serviceToken();
+      const userUrl = `${this.options.adminUrl}/users/${encodeURIComponent(subject)}`;
+      const headers = { authorization: `Bearer ${token}` };
+
+      // As in updateProfile: Keycloak's update replaces the user, so the current one is read
+      // first and only the language changes. Its other attributes are kept.
+      const current = await fetch(userUrl, { headers, signal: AbortSignal.timeout(requestTimeoutMs) });
+      if (!current.ok) {
+        return this.unavailable(`reading the user answered ${current.status}`, current.status);
+      }
+      const user = (await current.json()) as { attributes?: Record<string, string[]> } & Record<string, unknown>;
+
+      const response = await fetch(userUrl, {
+        method: "PUT",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ ...user, attributes: { ...user.attributes, locale: [locale] } }),
+        signal: AbortSignal.timeout(requestTimeoutMs),
+      });
+      if (response.ok) {
+        return ok(undefined);
+      }
+      return this.unavailable(`updating the language answered ${response.status}`, response.status);
+    } catch (error) {
+      this.logger.error(`Could not update an account's language in Keycloak: ${describe(error)}`);
       return err(new AccountUpdateUnavailableError({ cause: error }));
     }
   }

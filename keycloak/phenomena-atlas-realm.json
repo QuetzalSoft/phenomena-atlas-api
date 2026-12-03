@@ -6,6 +6,9 @@
   "registrationAllowed": true,
   "resetPasswordAllowed": true,
   "verifyEmail": false,
+  "internationalizationEnabled": true,
+  "supportedLocales": ["es", "en"],
+  "defaultLocale": "es",
   "clients": [
     {
       "clientId": "phenomena-atlas-web",
@@ -31,6 +34,19 @@
             "included.custom.audience": "phenomena-atlas-api",
             "access.token.claim": "true",
             "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "locale",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "locale",
+            "claim.name": "locale",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
             "introspection.token.claim": "true"
           }
         }

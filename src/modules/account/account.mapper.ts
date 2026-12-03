@@ -15,6 +15,7 @@ export function accountFromRow(row: AccountRow): Account {
     ...(row.last_name !== null && { lastName: row.last_name }),
     ...(row.email !== null && { email: row.email }),
     role: row.role,
+    locale: row.locale,
     createdAt: row.created_at,
     ...(row.profile_updated_at !== null && { profileUpdatedAt: row.profile_updated_at }),
   });
@@ -30,6 +31,7 @@ export function accountResponse(account: AccountProps): Schemas["Account"] {
     ...(account.lastName !== undefined && { lastName: account.lastName }),
     ...(account.email !== undefined && { email: account.email }),
     role: account.role,
+    locale: account.locale,
     createdAt: account.createdAt.toISOString(),
   };
 }

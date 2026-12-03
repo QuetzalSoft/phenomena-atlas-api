@@ -157,6 +157,8 @@ export interface AccountTable {
   last_name: string | null;
   email: string | null;
   role: ColumnType<"user" | "analyst" | "admin", "user" | "analyst" | "admin" | undefined>;
+  /** The language the owner prefers. See 20261207120000_add_account_locale.ts. */
+  locale: ColumnType<"es" | "en", "es" | "en" | undefined, "es" | "en">;
   created_at: ColumnType<Date, never, never>;
   /** When the details were last edited through the API. See 20261120190000_add_account_profile_edits.ts. */
   profile_updated_at: ColumnType<Date | null, Date | null | undefined, Date | null>;

@@ -62,7 +62,9 @@ export class AccountRepository implements AccountRepositoryPort {
     // requests racing each other end up with the same account.
     const row = await this.db
       .insertInto("account")
-      .values({ subject: principal.subject, ...profile })
+      // The language only starts the account. The conflict update below leaves it alone, so a
+      // token never undoes the choice its owner made.
+      .values({ subject: principal.subject, ...profile, ...(principal.locale && { locale: principal.locale }) })
       .onConflict((conflict) => conflict.column("subject").doUpdateSet(profile))
       .returningAll()
       .executeTakeFirstOrThrow();
@@ -89,6 +91,11 @@ export class AccountRepository implements AccountRepositoryPort {
 
   async save(account: Account): Promise<void> {
     await this.db.updateTable("account").set({ role: account.role }).where("id", "=", account.id).execute();
+  }
+
+  async saveLocale(account: Account): Promise<void> {
+    const props = account.toProps();
+    await this.db.updateTable("account").set({ locale: props.locale }).where("id", "=", props.id).execute();
   }
 
   async saveProfile(account: Account): Promise<void> {
