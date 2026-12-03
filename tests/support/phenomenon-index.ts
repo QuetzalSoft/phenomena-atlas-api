@@ -1,6 +1,6 @@
 import { type Kysely, sql } from "kysely";
 import type { Database } from "../../src/libs/db/database.js";
-import type { CategoryCharacteristic, Characteristic } from "../../src/modules/phenomenon/domain/characteristic.js";
+import type { ChoiceCharacteristic, Characteristic } from "../../src/modules/phenomenon/domain/characteristic.js";
 import type { AggregateFunction, WeightingExpression, WeightingOperator } from "../../src/modules/phenomenon/domain/weighting-expression.js";
 
 // Rows written directly for the specs of the phenomenon index. The partition, phenomenon and
@@ -36,8 +36,8 @@ export async function createAuthor(db: Kysely<Database>, subject = "index-author
 export const victims: Characteristic = { type: "number", key: "victims", label: "Victims", required: true, retired: false, integer: true };
 export const armed: Characteristic = { type: "boolean", key: "armed", label: "Armed", required: false, retired: false };
 /** Fists is retired, but its reports still count at its weight. */
-export const weapon: CategoryCharacteristic = {
-  type: "category",
+export const weapon: ChoiceCharacteristic = {
+  type: "choice",
   key: "weapon",
   label: "Weapon",
   required: false,
@@ -48,6 +48,17 @@ export const weapon: CategoryCharacteristic = {
     { key: "fists", label: "Fists", weight: 1, retired: true },
   ],
 };
+
+/** The category every phenomenon here is in, created on first use, by its id. */
+async function testCategory(db: Kysely<Database>): Promise<number> {
+  await db
+    .insertInto("category")
+    .values({ name: "Index tests", name_key: "index tests", description: "" })
+    .onConflict((conflict) => conflict.column("name_key").doNothing())
+    .execute();
+  const { id } = await db.selectFrom("category").select("id").where("name_key", "=", "index tests").executeTakeFirstOrThrow();
+  return id;
+}
 
 export const count: WeightingExpression = { kind: "aggregate", function: "count" };
 export const of = (fn: AggregateFunction, key: string): WeightingExpression => ({ kind: "aggregate", function: fn, characteristicKey: key });
@@ -60,7 +71,10 @@ export const operation = (operator: WeightingOperator, left: WeightingExpression
   right,
 });
 
-/** A phenomenon with those characteristics, `victims` alone by default, by its id. */
+/**
+ * A phenomenon with those characteristics, `victims` alone by default, in a category, by its
+ * id. Not smoothed unless a smoothing is given.
+ */
 export async function insertPhenomenon(
   db: Kysely<Database>,
   weightingFunction: WeightingExpression,
@@ -68,8 +82,15 @@ export async function insertPhenomenon(
     status = "published",
     revision = 2,
     characteristics = [victims],
-  }: { status?: "draft" | "published" | "archived"; revision?: number; characteristics?: Characteristic[] } = {},
+    indexSmoothing = null,
+  }: {
+    status?: "draft" | "published" | "archived";
+    revision?: number;
+    characteristics?: Characteristic[];
+    indexSmoothing?: { halfLifeMinutes: number; restValue: number } | null;
+  } = {},
 ): Promise<number> {
+  const categoryId = await testCategory(db);
   const { id } = await db
     .insertInto("phenomenon")
     .values({
@@ -80,6 +101,10 @@ export async function insertPhenomenon(
       weighting_function: JSON.stringify(weightingFunction),
       revision,
       refresh_interval_minutes: 60,
+      category_id: categoryId,
+      index_half_life_minutes: indexSmoothing?.halfLifeMinutes ?? null,
+      index_rest_value: indexSmoothing?.restValue ?? null,
+      index_color_stops: [0, 10],
     })
     .returning("id")
     .executeTakeFirstOrThrow();
@@ -120,4 +145,16 @@ export async function indexOf(db: Kysely<Database>, phenomenonId: number): Promi
 
 export function computationOf(db: Kysely<Database>, phenomenonId: number) {
   return db.selectFrom("phenomenon_index_computation").selectAll().where("phenomenon_id", "=", phenomenonId).executeTakeFirst();
+}
+
+/**
+ * Moves the phenomenon's last computation `minutes` into the past, as if that much time went
+ * by before the next one. A smoothed index keeps half of its previous values per half-life.
+ */
+export async function elapse(db: Kysely<Database>, phenomenonId: number, minutes: number): Promise<void> {
+  await db
+    .updateTable("phenomenon_index_computation")
+    .set({ computed_at: sql<Date>`computed_at - make_interval(mins => ${minutes})` })
+    .where("phenomenon_id", "=", phenomenonId)
+    .execute();
 }

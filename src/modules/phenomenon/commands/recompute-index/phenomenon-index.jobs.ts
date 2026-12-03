@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, type OnApplicationBootstrap } from "@nestjs
 import { TransactionManager } from "../../../../libs/db/transaction-manager.js";
 import { JobQueue } from "../../../../libs/jobs/job-queue.js";
 import { partitionVersionSavedEvent } from "../../../region/region.public.js";
+import { indexHistoryTimeZone, PhenomenonIndexHistory } from "../../database/phenomenon-index-history.js";
 import type { PhenomenonIndexCalculatorPort } from "../../database/phenomenon-index.calculator.port.js";
 import { type PhenomenonIndexJob, phenomenonIndexQueue } from "../../database/phenomenon-index.scheduler.js";
 import type { PhenomenonIndexSchedulerPort } from "../../database/phenomenon-index.scheduler.port.js";
@@ -11,6 +12,9 @@ import { PHENOMENON_INDEX_CALCULATOR, PHENOMENON_INDEX_SCHEDULER, PHENOMENON_REP
 
 /** Turns a new partition version into a computation of every published phenomenon. */
 export const phenomenonIndexFanOutQueue = "phenomenon-index-fan-out";
+
+/** Thins the index history once a day (ADR 0023). */
+export const phenomenonIndexHistoryQueue = "phenomenon-index-history-thinning";
 
 /**
  * Three retries, 30 seconds apart and doubling, at most 10 minutes. A computation that still
@@ -36,6 +40,7 @@ export class PhenomenonIndexJobs implements OnApplicationBootstrap {
     @Inject(PHENOMENON_INDEX_CALCULATOR) private readonly calculator: PhenomenonIndexCalculatorPort,
     @Inject(PHENOMENON_INDEX_SCHEDULER) private readonly scheduler: PhenomenonIndexSchedulerPort,
     @Inject(PHENOMENON_REPOSITORY) private readonly phenomena: PhenomenonRepositoryPort,
+    private readonly history: PhenomenonIndexHistory,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -43,11 +48,15 @@ export class PhenomenonIndexJobs implements OnApplicationBootstrap {
     // Without a key, `stately` folds the partition versions saved before a fan-out runs into one.
     await this.jobs.createQueue(phenomenonIndexFanOutQueue, { policy: "stately", ...retries });
     await this.jobs.subscribe(partitionVersionSavedEvent, phenomenonIndexFanOutQueue);
+    await this.jobs.createQueue(phenomenonIndexHistoryQueue, { policy: "stately", ...retries });
     if (!this.jobs.workers) {
       return;
     }
+    // Past midnight in the metropolitan area, so that the day before is complete.
+    await this.jobs.schedule(phenomenonIndexHistoryQueue, "30 3 * * *", {}, { tz: indexHistoryTimeZone });
     await this.jobs.work<PhenomenonIndexJob>(phenomenonIndexQueue, ({ data }) => this.recompute(data.phenomenonId));
     await this.jobs.work(phenomenonIndexFanOutQueue, () => this.recomputeAllPublished());
+    await this.jobs.work(phenomenonIndexHistoryQueue, () => this.thinHistory());
     await this.reconcile();
   }
 
@@ -58,6 +67,13 @@ export class PhenomenonIndexJobs implements OnApplicationBootstrap {
     } catch (error) {
       this.logger.error(`Computing the index of phenomenon ${phenomenonId} failed: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
+    }
+  }
+
+  async thinHistory(): Promise<void> {
+    const deleted = await this.history.thin();
+    if (deleted > 0) {
+      this.logger.log(`Index history: ${deleted} snapshots thinned.`);
     }
   }
 

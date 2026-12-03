@@ -2,16 +2,17 @@ import type { Selectable } from "kysely";
 import type { Schemas } from "../../libs/api/contract.js";
 import type { PhenomenonTable } from "../../libs/db/database.js";
 import type { Characteristic } from "./domain/characteristic.js";
-import { Phenomenon, type PhenomenonDefinition } from "./domain/phenomenon.entity.js";
+import { type IndexSmoothing, Phenomenon, type PhenomenonDefinition } from "./domain/phenomenon.entity.js";
 import type { WeightingExpression } from "./domain/weighting-expression.js";
 
 export type PhenomenonRow = Selectable<PhenomenonTable>;
 
 /**
  * A definition from a request, rebuilt field by field. The contract's schemas allow extra
- * properties, and this keeps them out of what is stored.
+ * properties, and this keeps them out of what is stored. The category and the refresh
+ * interval are not part of it: each request reads them on its own terms.
  */
-export function definitionFromRequest(body: Schemas["PhenomenonDefinition"]): PhenomenonDefinition {
+export function definitionFromRequest(body: Schemas["PhenomenonDefinitionFields"]): PhenomenonDefinition {
   return {
     name: body.name,
     description: body.description,
@@ -40,9 +41,9 @@ function characteristicFrom(input: Schemas["Characteristic"]): Characteristic {
       };
     case "boolean":
       return { type: "boolean", ...fields };
-    case "category":
+    case "choice":
       return {
-        type: "category",
+        type: "choice",
         ...fields,
         options: input.options.map((option) => ({
           key: option.key,
@@ -87,6 +88,9 @@ export function phenomenonFromRow(row: PhenomenonRow): Phenomenon {
     characteristics: row.characteristics as Characteristic[],
     weightingFunction: row.weighting_function as WeightingExpression,
     refreshIntervalMinutes: row.refresh_interval_minutes,
+    categoryId: row.category_id,
+    indexSmoothing: smoothingFromRow(row),
+    indexColorStops: row.index_color_stops,
     revision: row.revision,
   });
 }
@@ -102,10 +106,20 @@ export function phenomenonResponse(row: PhenomenonRow): Schemas["Phenomenon"] {
     description: row.description,
     characteristics: row.characteristics as Schemas["Characteristic"][],
     weightingFunction: row.weighting_function as Schemas["WeightingExpression"],
+    ...(row.category_id !== null && { categoryId: row.category_id }),
     refreshIntervalMinutes: row.refresh_interval_minutes,
+    indexSmoothing: smoothingFromRow(row),
+    indexColorStops: row.index_color_stops,
     status: row.status,
     revision: row.revision,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
+}
+
+/** The smoothing stored in a row, or null when it is not smoothed. Both columns are null or neither is. */
+function smoothingFromRow(row: PhenomenonRow): IndexSmoothing | null {
+  return row.index_half_life_minutes === null || row.index_rest_value === null
+    ? null
+    : { halfLifeMinutes: row.index_half_life_minutes, restValue: row.index_rest_value };
 }

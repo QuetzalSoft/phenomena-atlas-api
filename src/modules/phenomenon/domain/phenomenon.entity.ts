@@ -2,10 +2,13 @@ import { err, ok, type Result } from "neverthrow";
 import { type Characteristic, checkCharacteristics } from "./characteristic.js";
 import {
   IncompleteWeightingFunctionError,
+  InvalidIndexColorStopsError,
   InvalidStatusTransitionError,
   type PhenomenonDefinitionError,
   PhenomenonNotDraftError,
   PhenomenonRevisionConflictError,
+  PhenomenonWithoutCategoryError,
+  PhenomenonWithoutIndexColorStopsError,
 } from "./phenomenon.errors.js";
 import { checkWeightingFunction, findBlank, type WeightingExpression } from "./weighting-expression.js";
 
@@ -22,20 +25,53 @@ export interface PhenomenonDefinition {
 /** The refresh interval a new phenomenon starts with, in minutes. ADR 0015. */
 export const DEFAULT_REFRESH_INTERVAL_MINUTES = 60;
 
-/**
- * A checked new phenomenon, ready to store. The refresh interval is not part of the
- * definition an admin sends on creation, so it is always the default here.
- */
-export interface NewPhenomenon extends PhenomenonDefinition {
-  refreshIntervalMinutes: number;
+/** How a smoothed index forgets old reports. ADR 0024. */
+export interface IndexSmoothing {
+  /** In whole minutes: how long an old value takes to lose half its weight. */
+  halfLifeMinutes: number;
+  /** The value a region drifts towards while no report is filed in it. */
+  restValue: number;
 }
 
-export interface PhenomenonProps extends PhenomenonDefinition {
+/**
+ * How a phenomenon's index is recomputed and painted. Not part of the definition an admin
+ * sends on creation, so a new phenomenon always starts with the defaults. Their ranges and
+ * lengths are checked by the contract and the database, not here.
+ */
+export interface IndexSettings {
+  /** In whole minutes. ADR 0015. */
+  refreshIntervalMinutes: number;
+  /** Null when not smoothed. ADR 0021 and ADR 0024. */
+  indexSmoothing: IndexSmoothing | null;
+  /**
+   * Where the map turns from green to red, strictly increasing or strictly decreasing; null
+   * for none, which only a draft may have. ADR 0022.
+   */
+  indexColorStops: number[] | null;
+}
+
+/**
+ * Index settings sent with a new definition. An omitted one keeps its current value, so a
+ * client that does not know about it cannot reset it.
+ */
+export type IndexSettingsChange = Partial<IndexSettings>;
+
+/** A checked new phenomenon, ready to store. */
+export interface NewPhenomenon extends PhenomenonDefinition, IndexSettings {
+  /** The category's id, or null for none, which only a draft may have. ADR 0020 in the system repository. */
+  categoryId: number | null;
+}
+
+export interface PhenomenonProps extends PhenomenonDefinition, IndexSettings {
   id: number;
   status: PhenomenonStatus;
   revision: number;
-  /** In whole minutes. Its range is checked by the contract and the database, not here. */
-  refreshIntervalMinutes: number;
+  /**
+   * The category's id, or null for none. Only a draft may have none, but phenomena saved
+   * before categories existed have none whatever their status, until an admin gives them one.
+   * That the category exists is checked by the service and the database, not here.
+   */
+  categoryId: number | null;
 }
 
 /** The status changes allowed, by current status. Nothing goes back to draft. */
@@ -53,13 +89,16 @@ export class Phenomenon {
   private constructor(private props: PhenomenonProps) {}
 
   /**
-   * Checks a new phenomenon's definition. It starts as a draft, which may hold blanks, with
-   * the default refresh interval.
+   * Checks a new phenomenon's definition. It starts as a draft, which may hold blanks and
+   * have no category, with the default refresh interval and an index that is not smoothed.
    */
-  static checkNew(definition: PhenomenonDefinition): Result<NewPhenomenon, PhenomenonDefinitionError> {
+  static checkNew(definition: PhenomenonDefinition, categoryId: number | null = null): Result<NewPhenomenon, PhenomenonDefinitionError> {
     return checkDefinition(definition, [], "draft").map(() => ({
       ...definition,
       refreshIntervalMinutes: DEFAULT_REFRESH_INTERVAL_MINUTES,
+      indexSmoothing: null,
+      indexColorStops: null,
+      categoryId,
     }));
   }
 
@@ -84,14 +123,16 @@ export class Phenomenon {
   }
 
   /**
-   * Replaces the definition as a whole, if it was made against the latest revision. The
-   * refresh interval is the exception: when none is given the current one is kept, so a
-   * client that does not know about it cannot reset it.
+   * Replaces the definition as a whole, if it was made against the latest revision. The index
+   * settings and the category are the exceptions: when undefined, the current one is kept, so
+   * a client that does not know about them cannot reset them. A null category or null color
+   * stops leave the phenomenon without them, which only a draft may be.
    */
   redefine(
     definition: PhenomenonDefinition,
     baseRevision: number,
-    refreshIntervalMinutes?: number,
+    settings: IndexSettingsChange = {},
+    categoryId?: number | null,
   ): Result<void, PhenomenonDefinitionError | PhenomenonRevisionConflictError> {
     if (baseRevision !== this.props.revision) {
       return err(new PhenomenonRevisionConflictError());
@@ -100,20 +141,46 @@ export class Phenomenon {
     if (checked.isErr()) {
       return err(checked.error);
     }
+    const category = categoryId === undefined ? this.props.categoryId : categoryId;
+    if (category === null && this.props.status !== "draft") {
+      return err(new PhenomenonWithoutCategoryError());
+    }
+    const stops = settings.indexColorStops === undefined ? this.props.indexColorStops : settings.indexColorStops;
+    if (stops !== null && !isStrictlyMonotonic(stops)) {
+      return err(new InvalidIndexColorStopsError());
+    }
+    if (stops === null && this.props.status !== "draft") {
+      return err(new PhenomenonWithoutIndexColorStopsError());
+    }
     this.props = {
       ...this.props,
       ...definition,
-      refreshIntervalMinutes: refreshIntervalMinutes ?? this.props.refreshIntervalMinutes,
+      refreshIntervalMinutes: settings.refreshIntervalMinutes ?? this.props.refreshIntervalMinutes,
+      // Null is a value here: it stops smoothing.
+      indexSmoothing: settings.indexSmoothing === undefined ? this.props.indexSmoothing : settings.indexSmoothing && { ...settings.indexSmoothing },
+      indexColorStops: stops === null ? null : [...stops],
+      categoryId: category,
       revision: this.props.revision + 1,
     };
     return ok(undefined);
   }
 
-  /** Publishes, archives or republishes. Publishing needs a function with no blank. */
+  /**
+   * Publishes, archives or republishes. Publishing needs a function with no blank, a category
+   * and index color stops. Archiving does not, so that a phenomenon published before
+   * categories or color stops existed can still be archived.
+   */
   changeStatus(
     status: PhenomenonStatus,
     baseRevision: number,
-  ): Result<void, PhenomenonRevisionConflictError | InvalidStatusTransitionError | IncompleteWeightingFunctionError> {
+  ): Result<
+    void,
+    | PhenomenonRevisionConflictError
+    | InvalidStatusTransitionError
+    | IncompleteWeightingFunctionError
+    | PhenomenonWithoutCategoryError
+    | PhenomenonWithoutIndexColorStopsError
+  > {
     if (baseRevision !== this.props.revision) {
       return err(new PhenomenonRevisionConflictError());
     }
@@ -124,6 +191,12 @@ export class Phenomenon {
     if (blank !== undefined) {
       return err(new IncompleteWeightingFunctionError(blank));
     }
+    if (status === "published" && this.props.categoryId === null) {
+      return err(new PhenomenonWithoutCategoryError());
+    }
+    if (status === "published" && this.props.indexColorStops === null) {
+      return err(new PhenomenonWithoutIndexColorStopsError());
+    }
     this.props = { ...this.props, status, revision: this.props.revision + 1 };
     return ok(undefined);
   }
@@ -132,6 +205,12 @@ export class Phenomenon {
   checkDeletable(): Result<void, PhenomenonNotDraftError> {
     return this.props.status === "draft" ? ok(undefined) : err(new PhenomenonNotDraftError());
   }
+}
+
+/** Whether each stop is greater than the one before, or each is smaller. */
+function isStrictlyMonotonic(stops: readonly number[]): boolean {
+  const steps = stops.slice(1).map((stop, i) => stop - (stops[i] as number));
+  return steps.every((step) => step > 0) || steps.every((step) => step < 0);
 }
 
 function checkDefinition(

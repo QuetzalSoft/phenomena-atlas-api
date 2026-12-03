@@ -8,12 +8,14 @@ import { Pool } from "pg";
  */
 export interface Database {
   account: AccountTable;
+  category: CategoryTable;
   incident_report: IncidentReportTable;
   municipality: MunicipalityTable;
   partition_version: PartitionVersionTable;
   phenomenon: PhenomenonTable;
   phenomenon_index: PhenomenonIndexTable;
   phenomenon_index_computation: PhenomenonIndexComputationTable;
+  phenomenon_index_snapshot: PhenomenonIndexSnapshotTable;
   region: RegionTable;
   region_state: RegionStateTable;
 }
@@ -53,9 +55,21 @@ export interface RegionStateTable {
   geometry: GeometryColumn;
 }
 
+/** See database/migrations/20261202130000_create_category.ts. */
+export interface CategoryTable {
+  id: ColumnType<number, never, never>;
+  name: string;
+  /** The name as names are compared. See categoryNameKey. */
+  name_key: string;
+  description: string;
+  created_at: ColumnType<Date, never, never>;
+  updated_at: ColumnType<Date, never, Date | string>;
+}
+
 /**
- * See database/migrations/20261115120000_create_phenomenon.ts and
- * 20261124120000_add_phenomenon_refresh_interval.ts.
+ * See database/migrations/20261115120000_create_phenomenon.ts,
+ * 20261124120000_add_phenomenon_refresh_interval.ts, 20261202130000_create_category.ts and
+ * 20261203120000_add_phenomenon_index_smoothing.ts.
  */
 export interface PhenomenonTable {
   id: ColumnType<number, never, never>;
@@ -68,17 +82,32 @@ export interface PhenomenonTable {
   revision: ColumnType<number, number | undefined, number>;
   /** No default in the database: a new phenomenon's 60 comes from the domain. */
   refresh_interval_minutes: ColumnType<number, number, number | undefined>;
+  /** NULL only for a draft, or a phenomenon saved before categories existed. */
+  category_id: ColumnType<number | null, number | null | undefined, number | null>;
+  /** NULL, with index_rest_value: the index is not smoothed. */
+  index_half_life_minutes: ColumnType<number | null, number | null | undefined, number | null | undefined>;
+  /** NULL exactly when index_half_life_minutes is. */
+  index_rest_value: ColumnType<number | null, number | null | undefined, number | null | undefined>;
+  /** NULL only for a draft, or a phenomenon saved before color stops existed. */
+  index_color_stops: ColumnType<number[] | null, number[] | null | undefined, number[] | null | undefined>;
   created_at: ColumnType<Date, never, never>;
   updated_at: ColumnType<Date, never, Date | string>;
 }
 
-/** See database/migrations/20261124130000_create_phenomenon_index.ts. */
+/**
+ * See database/migrations/20261124130000_create_phenomenon_index.ts and
+ * 20261203120000_add_phenomenon_index_smoothing.ts.
+ */
 export interface PhenomenonIndexComputationTable {
   phenomenon_id: number;
   /** When the computation started. Written as now(), the start of its transaction. */
   computed_at: ColumnType<Date, Date | string, Date | string>;
   phenomenon_revision: number;
   partition_version: number;
+  /** The greatest id among the phenomenon's reports it read; NULL when there were none, or before ADR 0021. */
+  last_report_id: ColumnType<number | null, number | null | undefined, number | null | undefined>;
+  /** What it read of the weighting function and characteristics, hashed; NULL before ADR 0021. */
+  weighting_key: ColumnType<string | null, string | null | undefined, string | null | undefined>;
 }
 
 export interface PhenomenonIndexTable {
@@ -86,6 +115,19 @@ export interface PhenomenonIndexTable {
   region_id: number;
   /** NULL when the region has no index, which is not the same as 0. */
   value: number | null;
+}
+
+/** One saved computation. See database/migrations/20261205120000_create_phenomenon_index_snapshot.ts. */
+export interface PhenomenonIndexSnapshotTable {
+  id: ColumnType<number, never, never>;
+  phenomenon_id: number;
+  computed_at: ColumnType<Date, Date | string, Date | string>;
+  phenomenon_revision: number;
+  partition_version: number;
+  /** Sorted, and aligned with `index_values`. */
+  region_ids: number[];
+  /** NULL where the region had no index. */
+  index_values: (number | null)[];
 }
 
 /** See database/migrations/20261116120000_create_incident_report.ts. */

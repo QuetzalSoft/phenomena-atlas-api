@@ -6,7 +6,9 @@ import type { Schemas } from "../src/libs/api/contract.js";
 import { createDatabase } from "../src/libs/db/database.js";
 import { signInAs } from "./support/accounts.js";
 import { startTestApp } from "./support/app.js";
+import { createCategory } from "./support/categories.js";
 import { createIsolatedDatabase } from "./support/database.js";
+import { giveColorStops } from "./support/phenomena.js";
 
 // Reports need a region partition, and the shared database's partition belongs to
 // regions.e2e-spec.ts, so this spec runs against a database of its own. Its accounts live
@@ -19,7 +21,7 @@ type Page = Schemas["IncidentReportPage"];
 
 const victims: Schemas["Characteristic"] = { type: "number", key: "victims", label: "Victims", required: true, retired: false, integer: true, minimum: 1 };
 const severity: Schemas["Characteristic"] = {
-  type: "category",
+  type: "choice",
   key: "severity",
   label: "Severity",
   required: true,
@@ -33,8 +35,12 @@ const severity: Schemas["Characteristic"] = {
 const weapon: Schemas["Characteristic"] = { type: "boolean", key: "weapon", label: "Weapon involved", required: false, retired: false };
 const witness: Schemas["Characteristic"] = { type: "text", key: "witness", label: "Old question", required: false, retired: true, maxLength: 100 };
 
+// Set once the app is up: publishing needs a category.
+let categoryId: number;
+
 const definition = (name: string): Schemas["PhenomenonDefinition"] => ({
   name,
+  categoryId,
   description: `${name}, for the incident report tests.`,
   characteristics: [victims, severity, weapon, witness],
   weightingFunction: { kind: "aggregate", function: "count" },
@@ -98,6 +104,7 @@ describe("incident reports", () => {
       await signInAs("erin", "user", databaseUrl),
       await signInAs("frank", "user", databaseUrl),
     ];
+    categoryId = (await createCategory(app, admin, "Incident report tests")).id;
     published = await create("Gender violence", "published");
   });
 
@@ -106,7 +113,11 @@ describe("incident reports", () => {
   });
 
   async function create(name: string, status: Phenomenon["status"]): Promise<Phenomenon> {
-    let phenomenon = (await http().post("/phenomena").auth(admin, { type: "bearer" }).send(definition(name)).expect(201)).body as Phenomenon;
+    let phenomenon = await giveColorStops(
+      app,
+      admin,
+      (await http().post("/phenomena").auth(admin, { type: "bearer" }).send(definition(name)).expect(201)).body as Phenomenon,
+    );
     for (const next of status === "draft" ? [] : status === "published" ? ["published"] : ["published", "archived"]) {
       phenomenon = (
         await http()
@@ -189,8 +200,8 @@ describe("incident reports", () => {
         [{ values: { victims: 1, severity: "high", witness: "Me" } }, "characteristic_retired", "/values/witness"],
         [{ values: { victims: 1.5, severity: "high" } }, "invalid_characteristic_value", "/values/victims"],
         [{ values: { victims: 0, severity: "high" } }, "number_out_of_range", "/values/victims"],
-        [{ values: { victims: 1, severity: "extreme" } }, "unknown_category_option", "/values/severity"],
-        [{ values: { victims: 1, severity: "unclear" } }, "category_option_retired", "/values/severity"],
+        [{ values: { victims: 1, severity: "extreme" } }, "unknown_choice_option", "/values/severity"],
+        [{ values: { victims: 1, severity: "unclear" } }, "choice_option_retired", "/values/severity"],
       ];
       const before = (await mine()).items.length;
       for (const [overrides, code, path] of cases) {

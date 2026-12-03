@@ -1,3 +1,4 @@
+import { CategoryReader } from "../src/modules/category/category.public.js";
 import { type Kysely, sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase, type Database } from "../src/libs/db/database.js";
@@ -5,9 +6,10 @@ import { TransactionManager } from "../src/libs/db/transaction-manager.js";
 import { createPgBoss, JobQueue } from "../src/libs/jobs/job-queue.js";
 import { ChangePhenomenonStatusCommand } from "../src/modules/phenomenon/commands/change-phenomenon-status/change-phenomenon-status.command.js";
 import { ChangePhenomenonStatusService } from "../src/modules/phenomenon/commands/change-phenomenon-status/change-phenomenon-status.service.js";
-import { phenomenonIndexFanOutQueue, PhenomenonIndexJobs } from "../src/modules/phenomenon/commands/recompute-index/phenomenon-index.jobs.js";
+import { phenomenonIndexFanOutQueue, phenomenonIndexHistoryQueue, PhenomenonIndexJobs } from "../src/modules/phenomenon/commands/recompute-index/phenomenon-index.jobs.js";
 import { UpdatePhenomenonCommand } from "../src/modules/phenomenon/commands/update-phenomenon/update-phenomenon.command.js";
 import { UpdatePhenomenonService } from "../src/modules/phenomenon/commands/update-phenomenon/update-phenomenon.service.js";
+import { PhenomenonIndexHistory } from "../src/modules/phenomenon/database/phenomenon-index-history.js";
 import { PhenomenonIndexCalculator } from "../src/modules/phenomenon/database/phenomenon-index.calculator.js";
 import { PhenomenonIndexScheduler, phenomenonIndexQueue } from "../src/modules/phenomenon/database/phenomenon-index.scheduler.js";
 import { PhenomenonRepository } from "../src/modules/phenomenon/database/phenomenon.repository.js";
@@ -32,7 +34,7 @@ async function isolated(name: string, { workers }: { workers: boolean }) {
   const repository = new PhenomenonRepository(transactions);
   const calculator = new PhenomenonIndexCalculator(transactions);
   const scheduler = new PhenomenonIndexScheduler(queue);
-  const indexJobs = new PhenomenonIndexJobs(queue, transactions, calculator, scheduler, repository);
+  const indexJobs = new PhenomenonIndexJobs(queue, transactions, calculator, scheduler, repository, new PhenomenonIndexHistory(transactions));
   await indexJobs.onApplicationBootstrap();
   return {
     db,
@@ -44,7 +46,9 @@ async function isolated(name: string, { workers }: { workers: boolean }) {
     changeStatus: (id: number, baseRevision: number, status: "published" | "archived") =>
       new ChangePhenomenonStatusService(repository, scheduler).execute(new ChangePhenomenonStatusCommand(id, baseRevision, status)),
     update: (id: number, baseRevision: number, refreshIntervalMinutes?: number, name = "Gender violence") =>
-      new UpdatePhenomenonService(repository, scheduler).execute(new UpdatePhenomenonCommand(id, baseRevision, definition(name), refreshIntervalMinutes)),
+      new UpdatePhenomenonService(repository, scheduler, new CategoryReader(transactions)).execute(
+        new UpdatePhenomenonCommand(id, baseRevision, definition(name), { refreshIntervalMinutes }),
+      ),
     close: async () => {
       await queue.stop();
       await db.destroy();
@@ -233,6 +237,13 @@ describe("working the index jobs", { timeout: 30_000 }, () => {
     await eventually(async () => (await computationOf(app.db, id)) !== undefined);
     expect(await indexOf(app.db, id)).toEqual({ 1: 1, 2: 0, 3: 1, 4: 0 });
     expect(await computationOf(app.db, id)).toMatchObject({ phenomenon_revision: 2, partition_version: 1 });
+  });
+
+  it("thins the index history every day past midnight in Mexico City", async () => {
+    const schedule = (
+      await sql<{ cron: string; timezone: string }>`SELECT cron, timezone FROM pgboss.schedule WHERE name = ${phenomenonIndexHistoryQueue}`.execute(app.db)
+    ).rows;
+    expect(schedule).toEqual([{ cron: "30 3 * * *", timezone: "America/Mexico_City" }]);
   });
 
   it("recomputes after an edit, from the new revision", async () => {

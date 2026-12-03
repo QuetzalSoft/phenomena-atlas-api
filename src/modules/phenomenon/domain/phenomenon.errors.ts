@@ -24,19 +24,19 @@ export class DuplicateCharacteristicKeyError extends PhenomenonDefinitionError {
   }
 }
 
-export class DuplicateCategoryOptionKeyError extends PhenomenonDefinitionError {
-  readonly code = "duplicate_category_option_key";
+export class DuplicateChoiceOptionKeyError extends PhenomenonDefinitionError {
+  readonly code = "duplicate_choice_option_key";
 
   constructor(path: string, key: string) {
-    super(`Two options of the category have the key "${key}".`, { path, key });
+    super(`Two options of the choice characteristic have the key "${key}".`, { path, key });
   }
 }
 
-export class CategoryWithoutOptionsError extends PhenomenonDefinitionError {
-  readonly code = "category_without_options";
+export class ChoiceWithoutOptionsError extends PhenomenonDefinitionError {
+  readonly code = "choice_without_options";
 
   constructor(path: string, key: string) {
-    super(`Every option of the category "${key}" is retired.`, { path, key });
+    super(`Every option of the choice characteristic "${key}" is retired.`, { path, key });
   }
 }
 
@@ -59,8 +59,8 @@ export class CharacteristicRemovedError extends PhenomenonDefinitionError {
   }
 }
 
-export class CategoryOptionRemovedError extends PhenomenonDefinitionError {
-  readonly code = "category_option_removed";
+export class ChoiceOptionRemovedError extends PhenomenonDefinitionError {
+  readonly code = "choice_option_removed";
 
   constructor(path: string, key: string) {
     super(`The saved option "${key}" is missing. Retire it instead of removing it.`, { path, key });
@@ -123,11 +123,59 @@ export class IncompleteWeightingFunctionError extends PhenomenonDefinitionError 
   }
 }
 
+export class UnknownCategoryError extends PhenomenonDefinitionError {
+  readonly code = "unknown_category";
+
+  constructor() {
+    super("There is no category with that id.", { path: "/categoryId" });
+  }
+}
+
+export class PhenomenonWithoutCategoryError extends PhenomenonDefinitionError {
+  readonly code = "phenomenon_without_category";
+
+  constructor() {
+    super("A published or archived phenomenon needs a category. Only a draft may have none.", { path: "/categoryId" });
+  }
+}
+
+export class InvalidIndexColorStopsError extends PhenomenonDefinitionError {
+  readonly code = "invalid_index_color_stops";
+
+  constructor() {
+    super("The index color stops are neither strictly increasing nor strictly decreasing.", { path: "/indexColorStops" });
+  }
+}
+
+export class PhenomenonWithoutIndexColorStopsError extends PhenomenonDefinitionError {
+  readonly code = "phenomenon_without_index_color_stops";
+
+  constructor() {
+    super("A published or archived phenomenon needs index color stops. Only a draft may have none.", { path: "/indexColorStops" });
+  }
+}
+
 export class PhenomenonNotFoundError extends Error {
   readonly code = "phenomenon_not_found";
 
   constructor() {
     super("There is no phenomenon with that id.");
+  }
+}
+
+export class IndexNotComputedError extends Error {
+  readonly code = "index_not_computed";
+
+  constructor() {
+    super("The phenomenon's index has not been computed yet.");
+  }
+}
+
+export class IndexSnapshotNotFoundError extends Error {
+  readonly code = "index_snapshot_not_found";
+
+  constructor() {
+    super("The phenomenon's index history has no such snapshot.");
   }
 }
 

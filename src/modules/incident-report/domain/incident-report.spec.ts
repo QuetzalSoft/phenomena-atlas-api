@@ -6,7 +6,7 @@ const victims: Characteristic = { type: "number", key: "victims", label: "Victim
 const depth: Characteristic = { type: "number", key: "depth", label: "Depth", required: false, retired: false, integer: false };
 const weapon: Characteristic = { type: "boolean", key: "weapon", label: "Weapon", required: false, retired: false };
 const severity: Characteristic = {
-  type: "category",
+  type: "choice",
   key: "severity",
   label: "Severity",
   required: true,
@@ -58,8 +58,8 @@ describe("checkReportValues", () => {
     ["weapon", "yes", "invalid_characteristic_value"],
     ["weapon", 1, "invalid_characteristic_value"],
     ["severity", 3, "invalid_characteristic_value"],
-    ["severity", "extreme", "unknown_category_option"],
-    ["severity", "medium", "category_option_retired"],
+    ["severity", "extreme", "unknown_choice_option"],
+    ["severity", "medium", "choice_option_retired"],
     ["place", "   ", "invalid_characteristic_value"],
     ["place", "Plaza!", "text_too_long"],
     ["place", false, "invalid_characteristic_value"],

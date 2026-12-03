@@ -5,7 +5,7 @@ import type { WeightingExpression } from "./weighting-expression.js";
 
 const victims: Characteristic = { type: "number", key: "victims", label: "Victims", required: true, retired: false, integer: true, minimum: 0 };
 const severity: Characteristic = {
-  type: "category",
+  type: "choice",
   key: "severity",
   label: "Severity",
   required: true,
@@ -33,9 +33,23 @@ const definition = (overrides: Partial<PhenomenonDefinition> = {}): PhenomenonDe
   ...overrides,
 });
 
-// Not the default, so that keeping it and resetting it to 60 cannot be confused.
-const saved = (status: PhenomenonStatus = "draft", overrides: Partial<PhenomenonDefinition> = {}) =>
-  Phenomenon.restore({ id: 1, status, revision: 3, refreshIntervalMinutes: 120, ...definition(overrides) });
+// Not the defaults, so that keeping them and resetting them cannot be confused.
+const saved = (
+  status: PhenomenonStatus = "draft",
+  overrides: Partial<PhenomenonDefinition> = {},
+  categoryId: number | null = 7,
+  indexColorStops: number[] | null = [0, 5, 10],
+) =>
+  Phenomenon.restore({
+    id: 1,
+    status,
+    revision: 3,
+    refreshIntervalMinutes: 120,
+    indexSmoothing: { halfLifeMinutes: 90, restValue: 0 },
+    indexColorStops,
+    categoryId,
+    ...definition(overrides),
+  });
 
 const codeOf = (result: { isErr(): boolean; _unsafeUnwrapErr(): { code: string } }) => (result.isErr() ? result._unsafeUnwrapErr().code : "ok");
 const errorOf = <E>(result: { _unsafeUnwrapErr(): E }) => result._unsafeUnwrapErr();
@@ -45,8 +59,8 @@ describe("a new phenomenon", () => {
     expect(codeOf(Phenomenon.checkNew(definition()))).toBe("ok");
   });
 
-  it("starts with a refresh interval of 60 minutes", () => {
-    expect(Phenomenon.checkNew(definition())._unsafeUnwrap()).toMatchObject({ refreshIntervalMinutes: 60 });
+  it("starts with a refresh interval of 60 minutes and an index that is not smoothed", () => {
+    expect(Phenomenon.checkNew(definition())._unsafeUnwrap()).toMatchObject({ refreshIntervalMinutes: 60, indexSmoothing: null });
   });
 
   it("may start with no characteristics and a blank function", () => {
@@ -58,15 +72,15 @@ describe("a new phenomenon", () => {
     expect(errorOf(result)).toMatchObject({ code: "duplicate_characteristic_key", details: { path: "/characteristics/2/key", key: "weapon" } });
   });
 
-  it("refuses two options of a category with the same key", () => {
+  it("refuses two options of a choice characteristic with the same key", () => {
     const repeated: Characteristic = { ...severity, options: [...severity.options, { key: "low", label: "Lower", weight: 0, retired: false }] };
     const result = Phenomenon.checkNew(definition({ characteristics: [repeated] , weightingFunction: count }));
-    expect(errorOf(result)).toMatchObject({ code: "duplicate_category_option_key", details: { path: "/characteristics/0/options/2/key" } });
+    expect(errorOf(result)).toMatchObject({ code: "duplicate_choice_option_key", details: { path: "/characteristics/0/options/2/key" } });
   });
 
-  it("refuses a category whose options are all retired", () => {
+  it("refuses a choice characteristic whose options are all retired", () => {
     const retired: Characteristic = { ...severity, options: severity.options.map((option) => ({ ...option, retired: true })) };
-    expect(codeOf(Phenomenon.checkNew(definition({ characteristics: [retired], weightingFunction: count })))).toBe("category_without_options");
+    expect(codeOf(Phenomenon.checkNew(definition({ characteristics: [retired], weightingFunction: count })))).toBe("choice_without_options");
   });
 
   it("refuses a number whose minimum is above its maximum", () => {
@@ -78,7 +92,7 @@ describe("a new phenomenon", () => {
 describe("the weighting function", () => {
   const check = (weightingFunction: WeightingExpression) => Phenomenon.checkNew(definition({ weightingFunction }));
 
-  it("aggregates numbers, yes/no and categories", () => {
+  it("aggregates numbers, yes/no and choices", () => {
     expect(codeOf(check(add(add(sumOf("victims"), sumOf("weapon")), sumOf("severity"))))).toBe("ok");
   });
 
@@ -128,22 +142,34 @@ describe("redefining a phenomenon", () => {
     expect(codeOf(saved().redefine(definition(), 2))).toBe("phenomenon_revision_conflict");
   });
 
-  it("keeps the refresh interval when none is given", () => {
+  it("keeps the index settings when none is given", () => {
     const phenomenon = saved();
     expect(codeOf(phenomenon.redefine(definition(), 3))).toBe("ok");
-    expect(phenomenon.toProps()).toMatchObject({ refreshIntervalMinutes: 120, revision: 4 });
+    expect(phenomenon.toProps()).toMatchObject({ refreshIntervalMinutes: 120, indexSmoothing: { halfLifeMinutes: 90, restValue: 0 }, revision: 4 });
   });
 
-  it("changes the refresh interval when one is given, increasing the revision once", () => {
-    const phenomenon = saved();
-    expect(codeOf(phenomenon.redefine(definition(), 3, 15))).toBe("ok");
-    expect(phenomenon.toProps()).toMatchObject({ refreshIntervalMinutes: 15, revision: 4 });
+  it("changes the index settings that are given, keeping the others, increasing the revision once", () => {
+    const interval = saved();
+    expect(codeOf(interval.redefine(definition(), 3, { refreshIntervalMinutes: 15 }))).toBe("ok");
+    expect(interval.toProps()).toMatchObject({ refreshIntervalMinutes: 15, indexSmoothing: { halfLifeMinutes: 90, restValue: 0 }, revision: 4 });
+
+    const smoothing = saved();
+    expect(codeOf(smoothing.redefine(definition(), 3, { indexSmoothing: { halfLifeMinutes: 1440, restValue: 2.5 } }))).toBe("ok");
+    expect(smoothing.toProps()).toMatchObject({ refreshIntervalMinutes: 120, indexSmoothing: { halfLifeMinutes: 1440, restValue: 2.5 }, revision: 4 });
   });
 
-  it("refuses a new refresh interval made against an older revision, keeping the current one", () => {
+  it("stops smoothing when the smoothing is null", () => {
     const phenomenon = saved();
-    expect(codeOf(phenomenon.redefine(definition(), 2, 15))).toBe("phenomenon_revision_conflict");
-    expect(phenomenon.toProps()).toMatchObject({ refreshIntervalMinutes: 120, revision: 3 });
+    expect(codeOf(phenomenon.redefine(definition(), 3, { indexSmoothing: null }))).toBe("ok");
+    expect(phenomenon.toProps()).toMatchObject({ indexSmoothing: null, revision: 4 });
+  });
+
+  it("refuses new index settings made against an older revision, keeping the current ones", () => {
+    const phenomenon = saved();
+    expect(codeOf(phenomenon.redefine(definition(), 2, { refreshIntervalMinutes: 15, indexSmoothing: { halfLifeMinutes: 5, restValue: 1 } }))).toBe(
+      "phenomenon_revision_conflict",
+    );
+    expect(phenomenon.toProps()).toMatchObject({ refreshIntervalMinutes: 120, indexSmoothing: { halfLifeMinutes: 90, restValue: 0 }, revision: 3 });
   });
 
   it("refuses to remove a saved characteristic", () => {
@@ -157,9 +183,9 @@ describe("redefining a phenomenon", () => {
     expect(errorOf(result)).toMatchObject({ code: "characteristic_type_changed", details: { path: "/characteristics/2/type" } });
   });
 
-  it("refuses to remove a saved category option", () => {
+  it("refuses to remove a saved choice option", () => {
     const fewer: Characteristic = { ...severity, options: [severity.options[1] as never] };
-    expect(codeOf(saved().redefine(definition({ characteristics: [victims, fewer, weapon, notes] }), 3))).toBe("category_option_removed");
+    expect(codeOf(saved().redefine(definition({ characteristics: [victims, fewer, weapon, notes] }), 3))).toBe("choice_option_removed");
   });
 
   it("lets characteristics be added, reordered, retired and reweighted", () => {
@@ -208,5 +234,109 @@ describe("the status of a phenomenon", () => {
     expect(codeOf(saved("draft").checkDeletable())).toBe("ok");
     expect(codeOf(saved("published").checkDeletable())).toBe("phenomenon_not_draft");
     expect(codeOf(saved("archived").checkDeletable())).toBe("phenomenon_not_draft");
+  });
+});
+
+describe("the category of a phenomenon", () => {
+  it("may be missing on a new draft, or given", () => {
+    expect(Phenomenon.checkNew(definition())._unsafeUnwrap()).toMatchObject({ categoryId: null });
+    expect(Phenomenon.checkNew(definition(), 4)._unsafeUnwrap()).toMatchObject({ categoryId: 4 });
+  });
+
+  it("is kept when a change leaves it out, replaced when given and cleared with null on a draft", () => {
+    const kept = saved("published");
+    expect(codeOf(kept.redefine(definition(), 3))).toBe("ok");
+    expect(kept.toProps().categoryId).toBe(7);
+
+    const moved = saved("published");
+    expect(codeOf(moved.redefine(definition(), 3, undefined, 9))).toBe("ok");
+    expect(moved.toProps().categoryId).toBe(9);
+
+    const cleared = saved("draft");
+    expect(codeOf(cleared.redefine(definition(), 3, undefined, null))).toBe("ok");
+    expect(cleared.toProps().categoryId).toBeNull();
+  });
+
+  it("cannot be cleared on a published or archived phenomenon", () => {
+    for (const status of ["published", "archived"] as const) {
+      expect(errorOf(saved(status).redefine(definition(), 3, undefined, null))).toMatchObject({
+        code: "phenomenon_without_category",
+        details: { path: "/categoryId" },
+      });
+    }
+  });
+
+  it("must be given before a phenomenon saved without one is saved again, unless it is a draft", () => {
+    expect(codeOf(saved("published", {}, null).redefine(definition(), 3))).toBe("phenomenon_without_category");
+    expect(codeOf(saved("published", {}, null).redefine(definition(), 3, undefined, 2))).toBe("ok");
+    expect(codeOf(saved("draft", {}, null).redefine(definition(), 3))).toBe("ok");
+  });
+
+  it("is needed to publish, not to archive", () => {
+    expect(codeOf(saved("draft", {}, null).changeStatus("published", 3))).toBe("phenomenon_without_category");
+    expect(codeOf(saved("archived", {}, null).changeStatus("published", 3))).toBe("phenomenon_without_category");
+    expect(codeOf(saved("published", {}, null).changeStatus("archived", 3))).toBe("ok");
+  });
+});
+
+describe("the index color stops of a phenomenon", () => {
+  it("start missing on a new draft", () => {
+    expect(Phenomenon.checkNew(definition())._unsafeUnwrap()).toMatchObject({ indexColorStops: null });
+  });
+
+  it("are kept when a change leaves them out, and replaced when given", () => {
+    const kept = saved("published");
+    expect(codeOf(kept.redefine(definition(), 3))).toBe("ok");
+    expect(kept.toProps().indexColorStops).toEqual([0, 5, 10]);
+
+    const replaced = saved("published");
+    expect(codeOf(replaced.redefine(definition(), 3, { indexColorStops: [-2.5, 1e6] }))).toBe("ok");
+    expect(replaced.toProps()).toMatchObject({ indexColorStops: [-2.5, 1e6], refreshIntervalMinutes: 120, revision: 4 });
+  });
+
+  it("may decrease, when a higher index is better", () => {
+    const phenomenon = saved();
+    expect(codeOf(phenomenon.redefine(definition(), 3, { indexColorStops: [100, 80, 50] }))).toBe("ok");
+    expect(phenomenon.toProps().indexColorStops).toEqual([100, 80, 50]);
+  });
+
+  it("refuses stops that repeat a value or change direction, keeping the current ones", () => {
+    for (const stops of [
+      [1, 1],
+      [0, 5, 5, 10],
+      [0, 10, 5],
+      [10, 0, 5],
+    ]) {
+      const phenomenon = saved();
+      expect(errorOf(phenomenon.redefine(definition(), 3, { indexColorStops: stops }))).toMatchObject({
+        code: "invalid_index_color_stops",
+        details: { path: "/indexColorStops" },
+      });
+      expect(phenomenon.toProps()).toMatchObject({ indexColorStops: [0, 5, 10], revision: 3 });
+    }
+  });
+
+  it("can be cleared with null only on a draft", () => {
+    const draft = saved("draft");
+    expect(codeOf(draft.redefine(definition(), 3, { indexColorStops: null }))).toBe("ok");
+    expect(draft.toProps().indexColorStops).toBeNull();
+    for (const status of ["published", "archived"] as const) {
+      expect(errorOf(saved(status).redefine(definition(), 3, { indexColorStops: null }))).toMatchObject({
+        code: "phenomenon_without_index_color_stops",
+        details: { path: "/indexColorStops" },
+      });
+    }
+  });
+
+  it("must be given before a phenomenon saved without them is saved again, unless it is a draft", () => {
+    expect(codeOf(saved("published", {}, 7, null).redefine(definition(), 3))).toBe("phenomenon_without_index_color_stops");
+    expect(codeOf(saved("published", {}, 7, null).redefine(definition(), 3, { indexColorStops: [0, 1] }))).toBe("ok");
+    expect(codeOf(saved("draft", {}, 7, null).redefine(definition(), 3))).toBe("ok");
+  });
+
+  it("are needed to publish, not to archive", () => {
+    expect(codeOf(saved("draft", {}, 7, null).changeStatus("published", 3))).toBe("phenomenon_without_index_color_stops");
+    expect(codeOf(saved("archived", {}, 7, null).changeStatus("published", 3))).toBe("phenomenon_without_index_color_stops");
+    expect(codeOf(saved("published", {}, 7, null).changeStatus("archived", 3))).toBe("ok");
   });
 });

@@ -7,7 +7,8 @@ ADR 0006 there.
 This document describes the target. Only part of it is built so far: the health slice, the
 contract edge, access token checks in `src/libs/auth/`, the persistence plumbing in
 `src/libs/db/`, the `account` module with authorization, the `region` module with the
-versioned region partition and its loader, the `phenomenon` module with the phenomenon index
+versioned region partition and its loader, the `category` module with the categories phenomena
+are grouped in, the `phenomenon` module with the phenomenon index
 and its recomputation as background jobs on pg-boss (`src/libs/jobs/`), and the
 `incident-report` module, which reads phenomena and regions through their `*.public.ts`. Events, the `ddd/` base classes
 and `dependency-cruiser` arrive when a module needs them.
@@ -329,7 +330,8 @@ contract declares them.
   empty database a managed service gives. The image is amd64 only, and Docker emulates it
   on Apple silicon.
 - **The phenomenon index** is computed in infrastructure, because the domain imports no
-  Kysely. What is computed, and when, is ADR 0016 in the system repository; this is how.
+  Kysely. What is computed, and when, is ADR 0016 and ADR 0021 in the system repository;
+  this is how.
   - `weighting-expression.sql.ts` translates the weighting function node by node into fixed
     SQL fragments. Numbers, characteristic keys, option keys and weights are always
     parameters, never SQL text, and every value is cast to double precision, so that no
@@ -343,9 +345,22 @@ contract declares them.
     A change that commits meanwhile queues another computation, which waits for this one.
   - It skips a phenomenon that is not published, or a database with no partition, and writes
     nothing.
-  - It deletes the phenomenon's values, upserts its row in `phenomenon_index_computation` with
-    `computed_at = now()` (before the values, which reference it), and writes every current
-    region's value with one `INSERT ... SELECT`.
+  - It upserts the phenomenon's row in `phenomenon_index_computation` with
+    `computed_at = now()` (before the values, which reference it), the greatest id among its
+    reports as `last_report_id`, and `weightingKey(...)`, a hash of what the SQL reads of the
+    function and characteristics, as `weighting_key`.
+  - Not smoothed, or smoothed but continuing from nothing (no previous computation, another
+    partition version or another weighting key), it deletes the phenomenon's values and
+    writes every current region's value with one `INSERT ... SELECT` over every report up to
+    `last_report_id`.
+  - Smoothed and continuing, it reads only the reports after the previous `last_report_id`,
+    and blends them into the existing rows with one `UPDATE ... FROM`. When only the revision
+    changed, it updates the revision in `phenomenon_index_computation`, touches no value, and
+    resolves to `"recorded"`.
+  - `PhenomenonReader.findShared`, which filing a report calls, takes the same advisory lock
+    in shared mode. A computation therefore reads `last_report_id` with no report of that
+    phenomenon being inserted, and a report filed later gets a greater id, since ids come
+    from an identity.
   - It does not take the partition's lock. A partition saved between reading the latest
     version and the `INSERT` leaves the computation recording the version before the one it
     used. Saving the partition queues another computation, which corrects it.
