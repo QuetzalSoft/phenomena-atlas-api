@@ -100,7 +100,7 @@ runs `getMigrationPlans("pgboss", <previous version>)`, frozen in `database/pg-b
 `JOB_WORKERS=false` runs the API without working jobs, which includes sending mail.
 
 Mail goes over SMTP: to Mailpit locally and in the tests (its inbox is http://localhost:8025),
-to Resend in deployments (ADR 0019 in the system repository). Keycloak and the API read the
+to Gmail in deployments (ADR 0019 in the system repository). Keycloak and the API read the
 same `SMTP_*` variables; the README's "Email" section lists them. The realm has `verifyEmail`
 on, so a test that changes someone's email confirms it (`confirmEmail` in
 `tests/support/keycloak.ts`) before signing them in again. `bun run jobs:dashboard` serves

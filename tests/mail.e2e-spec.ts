@@ -18,7 +18,10 @@ import { mailTo, waitForMailTo } from "./support/mailpit.js";
 // Each person is used by this spec only: rita is the admin, sam has his name and email changed,
 // tina only her name, uma edits her own details, and vera is edited while the mail server is
 // down and is sent Keycloak's own mail.
-describe("mail", () => {
+//
+// A mail goes out when a pg-boss worker picks its job up, which under a busy suite can take
+// longer than the default 5 seconds, so the tests get as long as `waitForMailTo` waits and more.
+describe("mail", { timeout: 30_000 }, () => {
   let app: NestExpressApplication;
   let databaseUrl: string;
   let db: Kysely<Database>;

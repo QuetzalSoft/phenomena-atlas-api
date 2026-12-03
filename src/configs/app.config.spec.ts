@@ -29,18 +29,27 @@ describe("the mail settings", () => {
     });
   });
 
-  it("take Resend's", () => {
+  it("take Gmail's", () => {
     const mail = loadAppConfig({
       ...required,
-      SMTP_HOST: "smtp.resend.com",
+      SMTP_HOST: "smtp.gmail.com",
       SMTP_PORT: "465",
       SMTP_SSL: "true",
-      SMTP_USER: "resend",
-      SMTP_PASSWORD: "re_key",
+      SMTP_USER: "atlas@gmail.com",
+      SMTP_PASSWORD: "app-password",
+      SMTP_FROM: "atlas@gmail.com",
       SMTP_FROM_NAME: "Atlas",
     }).mail;
 
-    expect(mail).toMatchObject({ host: "smtp.resend.com", port: 465, ssl: true, user: "resend", password: "re_key", fromName: "Atlas" });
+    expect(mail).toMatchObject({
+      host: "smtp.gmail.com",
+      port: 465,
+      ssl: true,
+      user: "atlas@gmail.com",
+      password: "app-password",
+      from: "atlas@gmail.com",
+      fromName: "Atlas",
+    });
   });
 
   it.each(["SMTP_HOST", "SMTP_PORT", "SMTP_FROM"])("refuse to start without %s", (name) => {
@@ -52,7 +61,7 @@ describe("the mail settings", () => {
   });
 
   it("refuse a user without a password, and a password without a user", () => {
-    expect(() => loadAppConfig({ ...required, SMTP_USER: "resend" })).toThrow("set together");
-    expect(() => loadAppConfig({ ...required, SMTP_PASSWORD: "re_key" })).toThrow("set together");
+    expect(() => loadAppConfig({ ...required, SMTP_USER: "atlas@gmail.com" })).toThrow("set together");
+    expect(() => loadAppConfig({ ...required, SMTP_PASSWORD: "app-password" })).toThrow("set together");
   });
 });

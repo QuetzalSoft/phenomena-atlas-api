@@ -1,5 +1,5 @@
 /**
- * How the API reaches its SMTP server: Mailpit locally and in tests, Resend in deployments
+ * How the API reaches its SMTP server: Mailpit locally and in tests, Gmail in deployments
  * (ADR 0019 in the system repository). Keycloak takes the same SMTP_* variables.
  */
 export interface MailOptions {
