@@ -155,6 +155,24 @@ export class PhenomenonWithoutIndexColorStopsError extends PhenomenonDefinitionE
   }
 }
 
+export class IndexLevelsMismatchError extends PhenomenonDefinitionError {
+  readonly code = "index_levels_mismatch";
+
+  constructor() {
+    super("There must be one index level per index color stop, and no levels without stops.", { path: "/indexLevels" });
+  }
+}
+
+export class WhatsappNumberWithoutCountryCodeError extends PhenomenonDefinitionError {
+  readonly code = "whatsapp_number_without_country_code";
+
+  constructor(level: number, contact: number) {
+    super("A WhatsApp number must start with + and its country code, such as +52 33 5164 4440.", {
+      path: `/indexLevels/${level}/contacts/${contact}/number`,
+    });
+  }
+}
+
 export class PhenomenonNotFoundError extends Error {
   readonly code = "phenomenon_not_found";
 

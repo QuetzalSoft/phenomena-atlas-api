@@ -26,6 +26,7 @@ export class PhenomenonRepository implements PhenomenonRepositoryPort {
         index_half_life_minutes: phenomenon.indexSmoothing?.halfLifeMinutes ?? null,
         index_rest_value: phenomenon.indexSmoothing?.restValue ?? null,
         index_color_stops: phenomenon.indexColorStops,
+        index_levels: phenomenon.indexLevels && JSON.stringify(phenomenon.indexLevels),
       })
       .returning("id")
       .executeTakeFirstOrThrow();
@@ -52,6 +53,7 @@ export class PhenomenonRepository implements PhenomenonRepositoryPort {
         index_half_life_minutes: props.indexSmoothing?.halfLifeMinutes ?? null,
         index_rest_value: props.indexSmoothing?.restValue ?? null,
         index_color_stops: props.indexColorStops,
+        index_levels: props.indexLevels && JSON.stringify(props.indexLevels),
         revision: props.revision,
         updated_at: sql`now()`,
       })

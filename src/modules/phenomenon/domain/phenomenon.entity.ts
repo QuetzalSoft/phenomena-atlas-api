@@ -2,6 +2,8 @@ import { err, ok, type Result } from "neverthrow";
 import { type Characteristic, checkCharacteristics } from "./characteristic.js";
 import {
   IncompleteWeightingFunctionError,
+  IndexLevelsMismatchError,
+  WhatsappNumberWithoutCountryCodeError,
   InvalidIndexColorStopsError,
   InvalidStatusTransitionError,
   type PhenomenonDefinitionError,
@@ -33,6 +35,22 @@ export interface IndexSmoothing {
   restValue: number;
 }
 
+/** Someone to call or write to on WhatsApp. ADR 0026. */
+export interface LevelContact {
+  label: string;
+  channel: "phone" | "whatsapp";
+  /** Digits, spaces and an optional leading +. A WhatsApp number starts with +. */
+  number: string;
+}
+
+/** What a region at one color stop is told. ADR 0026. */
+export interface IndexLevel {
+  name: string;
+  /** Plain text. May be empty. */
+  recommendation: string;
+  contacts: LevelContact[];
+}
+
 /**
  * How a phenomenon's index is recomputed and painted. Not part of the definition an admin
  * sends on creation, so a new phenomenon always starts with the defaults. Their ranges and
@@ -48,6 +66,8 @@ export interface IndexSettings {
    * for none, which only a draft may have. ADR 0022.
    */
   indexColorStops: number[] | null;
+  /** One per color stop, in the same order; null for none. ADR 0026. */
+  indexLevels: IndexLevel[] | null;
 }
 
 /**
@@ -98,6 +118,7 @@ export class Phenomenon {
       refreshIntervalMinutes: DEFAULT_REFRESH_INTERVAL_MINUTES,
       indexSmoothing: null,
       indexColorStops: null,
+      indexLevels: null,
       categoryId,
     }));
   }
@@ -152,6 +173,16 @@ export class Phenomenon {
     if (stops === null && this.props.status !== "draft") {
       return err(new PhenomenonWithoutIndexColorStopsError());
     }
+    // Kept when omitted, so a change of the number of stops must send levels of the new
+    // length, or null, with it.
+    const levels = settings.indexLevels === undefined ? this.props.indexLevels : settings.indexLevels;
+    if (levels !== null && (stops === null || levels.length !== stops.length)) {
+      return err(new IndexLevelsMismatchError());
+    }
+    const noCountryCode = levels === null ? undefined : findWhatsappWithoutCountryCode(levels);
+    if (noCountryCode) {
+      return err(new WhatsappNumberWithoutCountryCodeError(noCountryCode.level, noCountryCode.contact));
+    }
     this.props = {
       ...this.props,
       ...definition,
@@ -159,6 +190,7 @@ export class Phenomenon {
       // Null is a value here: it stops smoothing.
       indexSmoothing: settings.indexSmoothing === undefined ? this.props.indexSmoothing : settings.indexSmoothing && { ...settings.indexSmoothing },
       indexColorStops: stops === null ? null : [...stops],
+      indexLevels: levels === null ? null : levels.map((level) => ({ ...level, contacts: level.contacts.map((contact) => ({ ...contact })) })),
       categoryId: category,
       revision: this.props.revision + 1,
     };
@@ -221,4 +253,15 @@ function checkDefinition(
   return checkCharacteristics(definition.characteristics, saved).andThen(() =>
     checkWeightingFunction(definition.weightingFunction, definition.characteristics, { complete: status !== "draft" }),
   );
+}
+
+/** The first WhatsApp contact whose number has no country code, as positions, or undefined. */
+function findWhatsappWithoutCountryCode(levels: readonly IndexLevel[]): { level: number; contact: number } | undefined {
+  for (const [level, { contacts }] of levels.entries()) {
+    const contact = contacts.findIndex((candidate) => candidate.channel === "whatsapp" && !candidate.number.startsWith("+"));
+    if (contact !== -1) {
+      return { level, contact };
+    }
+  }
+  return undefined;
 }
