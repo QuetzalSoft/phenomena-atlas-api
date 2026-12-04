@@ -31,7 +31,7 @@ services:
     # `docker compose up -d --force-recreate keycloak`. Changes made in the console are lost.
     command: ["start-dev", "--import-realm"]
     # The realm's SMTP settings default to the mailpit service below. A deployment sets the
-    # SMTP_* variables to its own mail server (ADR 0019 in the system repository).
+    # SMTP_* variables to its own mail server (ADR 0027 in the system repository).
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: admin

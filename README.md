@@ -14,9 +14,20 @@ recreated, so persist any realm change in the JSON file.
 
 Self-service registration is enabled (`registrationAllowed`), so the login
 page shows a "Register" link. Email verification (`verifyEmail`) is on: a new
-account, and an account whose email changed, must follow the link in the
-verification mail before signing in. Locally that mail lands in Mailpit (see
-"Email" below).
+account must follow the link in the verification mail before signing in.
+Locally that mail lands in Mailpit (see "Email" below).
+
+A person changes their own email through Keycloak's "update email" action
+(`UPDATE_EMAIL`), which the web starts from their profile: Keycloak sends a
+link to the new address and changes the email only when it is followed, so the
+old one keeps working until then. `PUT /accounts/me/profile` does not change
+the email. An admin's change of someone else's email is trusted and needs no
+link. While a change is pending, each sign-in shows Keycloak's "update email"
+page first, where the person resends the link or keeps their current address.
+The web client's base URL is the web's `/auth/refresh`, which refreshes the
+session's tokens and goes on to the account page, so Keycloak's pages link back
+to it and a confirmed email shows at once. See ADR 0028 in the system repository. The realm lists every required
+action, since listing any replaces Keycloak's defaults.
 
 ### Editing account details
 
@@ -42,7 +53,7 @@ Keycloak and the API send mail over SMTP. Locally, and in the tests, it goes to
 which catches every message: open http://localhost:8025 to read the
 verification and password reset mails Keycloak sends, and the notifications the
 API sends. Nothing reaches a real inbox. Deployments use Gmail. See
-`docs/adr/0019-email-over-smtp.md` in the root repository.
+`docs/adr/0027-email-over-smtp.md` in the root repository.
 
 Both read the same `SMTP_*` variables, listed in `.env.example`. Keycloak's
 realm file defaults them to the `mailpit` service, so locally only the API needs

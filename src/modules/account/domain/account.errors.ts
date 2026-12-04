@@ -24,6 +24,18 @@ export class EmailAlreadyInUseError extends Error {
   }
 }
 
+/**
+ * A person asked to change their own email through the API. The identity provider changes it
+ * instead, once the new address is confirmed, so a mistyped one never locks them out.
+ */
+export class EmailChangeNeedsConfirmationError extends Error {
+  readonly code = "email_change_needs_confirmation";
+
+  constructor() {
+    super("Change your email through the identity provider, which confirms the new address first.");
+  }
+}
+
 /** The identity provider refused a value the request body's limits let through. */
 export class InvalidAccountDetailsError extends Error {
   readonly code = "invalid_account_details";
