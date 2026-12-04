@@ -9,7 +9,7 @@ const names = ["firstName", "lastName"] as const;
  * contract's `minLength` but is blank, so it is refused the way the validator refuses an
  * empty one. The email needs no trimming: its format already refuses spaces.
  */
-export function profileEditOf(body: Schemas["AccountProfile"]): ProfileEdit {
+export function profileEditOf(body: Schemas["AccountProfile"] | Schemas["MyProfile"]): ProfileEdit {
   const edit = { ...body, firstName: body.firstName.trim(), lastName: body.lastName.trim() };
   const blank = names.filter((name) => edit[name] === "");
   if (blank.length > 0) {

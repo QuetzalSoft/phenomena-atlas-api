@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
-import { GenericContainer, type StartedTestContainer, Wait } from "testcontainers";
+import { GenericContainer, Network, type StartedNetwork, type StartedTestContainer, Wait } from "testcontainers";
 import type { TestProject } from "vitest/node";
 import { sql } from "kysely";
 import { createDatabase } from "../src/libs/db/database.js";
@@ -13,10 +13,17 @@ declare module "vitest" {
     databaseUrl: string;
     /** Base URL of the test Keycloak, such as http://localhost:32768. */
     keycloakUrl: string;
+    /** Base URL of the test Mailpit's web interface and API, such as http://localhost:32769. */
+    mailpitUrl: string;
+    /** Where the API reaches the test Mailpit's SMTP server. */
+    mailpitSmtp: { host: string; port: number };
   }
 }
 
-/** Starts one migrated PostGIS and one Keycloak for the whole run, on the images compose.yaml uses. */
+/**
+ * Starts one migrated PostGIS, one Keycloak and one Mailpit for the whole run, on the images
+ * compose.yaml uses. Keycloak sends its mail to Mailpit over a network of their own.
+ */
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
   // Under Bun, Testcontainers never sees the database become ready and Vitest exits 0
   // without running a test. Fail loudly instead of passing silently.
@@ -24,12 +31,16 @@ export default async function setup(project: TestProject): Promise<() => Promise
     throw new Error("The tests need Node.js (see .node-version). `bun run` falls back to Bun when node is not installed.");
   }
 
-  const [database, keycloak] = await Promise.all([startDatabase(), startKeycloak()]);
+  const network = await new Network().start();
+  const [database, keycloak, mailpit] = await Promise.all([startDatabase(), startKeycloak(network), startMailpit(network)]);
 
   project.provide("databaseUrl", database.getConnectionUri());
   project.provide("keycloakUrl", `http://${keycloak.getHost()}:${keycloak.getMappedPort(8080)}`);
+  project.provide("mailpitUrl", `http://${mailpit.getHost()}:${mailpit.getMappedPort(8025)}`);
+  project.provide("mailpitSmtp", { host: mailpit.getHost(), port: mailpit.getMappedPort(1025) });
   return async () => {
-    await Promise.all([database.stop(), keycloak.stop()]);
+    await Promise.all([database.stop(), keycloak.stop(), mailpit.stop()]);
+    await network.stop();
   };
 }
 
@@ -53,12 +64,25 @@ async function startDatabase() {
   return container;
 }
 
-async function startKeycloak(): Promise<StartedTestContainer> {
+/** The network alias Keycloak reaches Mailpit by, which the realm's SMTP host defaults to. */
+const mailpitAlias = "mailpit";
+
+async function startMailpit(network: StartedNetwork): Promise<StartedTestContainer> {
+  return new GenericContainer("axllent/mailpit:v1.33.1")
+    .withNetwork(network)
+    .withNetworkAliases(mailpitAlias)
+    .withExposedPorts(1025, 8025)
+    .withWaitStrategy(Wait.forHttp("/readyz", 8025).forStatusCode(200))
+    .start();
+}
+
+async function startKeycloak(network: StartedNetwork): Promise<StartedTestContainer> {
   const realmFile = new URL("../keycloak/phenomena-atlas-realm.json", import.meta.url);
   const testRealm = withTestClients(JSON.parse(await readFile(realmFile, "utf8")) as RealmFile);
 
   return new GenericContainer("quay.io/keycloak/keycloak:26.8.1")
     .withCommand(["start-dev", "--import-realm"])
+    .withNetwork(network)
     .withCopyContentToContainer([
       { content: JSON.stringify(testRealm), target: `/opt/keycloak/data/import/${realm}-realm.json` },
     ])

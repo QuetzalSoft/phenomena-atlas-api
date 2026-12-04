@@ -12,8 +12,8 @@ import { signInAs } from "./support/accounts.js";
 import { startTestApp } from "./support/app.js";
 import { issueAccessToken, keycloakAttributes } from "./support/keycloak.js";
 
-// Each person here is used by this spec only: rita changes her own language, sam keeps his
-// after signing in again, tess meets a broken identity provider, and uma is refused.
+// Each person here is used by this spec only: wendy changes her own language, xavier keeps his
+// after signing in again, tess meets a broken identity provider, and yara is refused.
 describe("choosing the language of an account", () => {
   let app: NestExpressApplication;
   const http = () => request(app.getHttpServer());
@@ -39,32 +39,32 @@ describe("choosing the language of an account", () => {
   });
 
   it("starts a new account in Spanish when its token does not say", async () => {
-    const token = await signInAs("rita", "user");
+    const token = await signInAs("wendy", "user");
 
     expect((await myAccount(token)).locale).toBe("es");
   });
 
   it("changes the language in the answer, the account and Keycloak", async () => {
-    const token = await signInAs("rita", "user");
+    const token = await signInAs("wendy", "user");
 
     const response = await choose(token, { locale: "en" }).expect(200);
 
-    expect(response.body).toMatchObject({ username: "rita", locale: "en" });
+    expect(response.body).toMatchObject({ username: "wendy", locale: "en" });
     expect((await myAccount(token)).locale).toBe("en");
     expect((await keycloakAttributes(subjectOf(token))).locale).toEqual(["en"]);
   });
 
   it("keeps the language when the person signs in again with a new token", async () => {
-    const token = await signInAs("sam", "user");
+    const token = await signInAs("xavier", "user");
     await choose(token, { locale: "en" }).expect(200);
 
-    const later = await issueAccessToken({ username: "sam" });
+    const later = await issueAccessToken({ username: "xavier" });
 
     expect((await myAccount(later)).locale).toBe("en");
   });
 
   it("keeps the other attributes Keycloak holds for the person", async () => {
-    const token = await signInAs("sam", "user");
+    const token = await signInAs("xavier", "user");
     const before = await keycloakAttributes(subjectOf(token));
 
     await choose(token, { locale: "es" }).expect(200);
@@ -73,7 +73,7 @@ describe("choosing the language of an account", () => {
   });
 
   it("refuses a language the product is not available in, and a missing one", async () => {
-    const token = await signInAs("uma", "user");
+    const token = await signInAs("yara", "user");
     const before = await myAccount(token);
 
     for (const body of [{ locale: "fr" }, { locale: "" }, {}, { locale: 3 }]) {
@@ -103,7 +103,7 @@ describe("choosing the language of an account", () => {
   });
 
   it("has no operation to change another account's language", async () => {
-    const token = await signInAs("uma", "admin");
+    const token = await signInAs("yara", "admin");
     const other = await myAccount(await signInAs("tess", "user"));
 
     await http().put(`/accounts/${other.id}/locale`).auth(token, { type: "bearer" }).send({ locale: "en" }).expect(404);

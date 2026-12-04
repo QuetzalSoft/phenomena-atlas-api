@@ -108,6 +108,7 @@ src/
     application/            request context and its interceptor
     db/                     Kysely provider, transaction manager, migrator, repository base class
     jobs/                   pg-boss: the job queue that writes in the open transaction
+    mail/                   the Mailbox, which queues mail as jobs, and the SMTP sender
     ddd/                    Entity, AggregateRoot, ValueObject, DomainEvent, Command, Query
     exceptions/             base error class and generic errors
     ports/                  ports shared across modules
