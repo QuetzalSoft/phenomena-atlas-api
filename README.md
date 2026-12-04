@@ -22,7 +22,10 @@ A person changes their own email through Keycloak's "update email" action
 link to the new address and changes the email only when it is followed, so the
 old one keeps working until then. `PUT /accounts/me/profile` does not change
 the email. An admin's change of someone else's email is trusted and needs no
-link. See ADR 0028 in the system repository. The realm lists every required
+link. While a change is pending, each sign-in shows Keycloak's "update email"
+page first, where the person resends the link or keeps their current address.
+The web client's base URL is the account page, so Keycloak's pages link back
+to it. See ADR 0028 in the system repository. The realm lists every required
 action, since listing any replaces Keycloak's defaults.
 
 ### Editing account details
