@@ -278,7 +278,15 @@ describe("computing a phenomenon's index", () => {
     /** Changes the phenomenon as an admin's change would, growing its revision. */
     const change = (
       id: number,
-      set: { name?: string; weighting_function?: string; index_half_life_minutes?: number | null; index_rest_value?: number | null },
+      set: {
+        name?: string;
+        weighting_function?: string;
+        index_half_life_minutes?: number | null;
+        index_rest_value?: number | null;
+        notification_threshold?: number | null;
+        notification_window_minutes?: number | null;
+        notification_floor_stop?: number | null;
+      },
     ) =>
       db
         .updateTable("phenomenon")
@@ -394,6 +402,32 @@ describe("computing a phenomenon's index", () => {
       await elapse(db, id, 60);
       expect(await calculator.recompute(id)).toBe("computed");
       expect(await smoothedIndexOf(id)).toEqual({ 1: 0.75 * 1 + 0.25 * 1.5, 2: 0, 3: 0, 4: 0 });
+    });
+
+    it("only records the new revision when the notification settings change, so editing them does not restart it", async () => {
+      const id = await phenomenon(count, { indexSmoothing: hourly });
+      await file(id, [
+        [1, {}],
+        [1, {}],
+      ]);
+      await calculator.recompute(id);
+      await file(id, [[1, {}]]);
+      await elapse(db, id, 60);
+      await calculator.recompute(id);
+      expect(await smoothedIndexOf(id)).toEqual({ 1: 1.5, 2: 0, 3: 0, 4: 0 });
+      const before = await computationOf(id);
+
+      // Turned on, changed and turned off, as ADR 0029 lets an admin do.
+      await change(id, { notification_threshold: 0.5, notification_window_minutes: 120, notification_floor_stop: 1 });
+      expect(await calculator.recompute(id)).toBe("recorded");
+      await change(id, { notification_threshold: 2, notification_window_minutes: 1440, notification_floor_stop: null });
+      expect(await calculator.recompute(id)).toBe("recorded");
+      await change(id, { notification_threshold: null, notification_window_minutes: null });
+      expect(await calculator.recompute(id)).toBe("recorded");
+
+      expect(await smoothedIndexOf(id)).toEqual({ 1: 1.5, 2: 0, 3: 0, 4: 0 });
+      // Same weighting key and last report: the next run goes on smoothing from here.
+      expect(await computationOf(id)).toEqual({ ...before, phenomenon_revision: 5 });
     });
 
     it("computes from every report again when the weighting function changes", async () => {

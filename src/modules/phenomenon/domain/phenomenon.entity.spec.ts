@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Characteristic } from "./characteristic.js";
-import { Phenomenon, type PhenomenonDefinition, type PhenomenonStatus } from "./phenomenon.entity.js";
+import { type NotificationSettings, Phenomenon, type PhenomenonDefinition, type PhenomenonStatus } from "./phenomenon.entity.js";
 import type { WeightingExpression } from "./weighting-expression.js";
 
 const victims: Characteristic = { type: "number", key: "victims", label: "Victims", required: true, retired: false, integer: true, minimum: 0 };
@@ -39,6 +39,7 @@ const saved = (
   overrides: Partial<PhenomenonDefinition> = {},
   categoryId: number | null = 7,
   indexColorStops: number[] | null = [0, 5, 10],
+  notifications: NotificationSettings | null = null,
 ) =>
   Phenomenon.restore({
     id: 1,
@@ -47,6 +48,7 @@ const saved = (
     refreshIntervalMinutes: 120,
     indexSmoothing: { halfLifeMinutes: 90, restValue: 0 },
     indexColorStops,
+    notifications,
     categoryId,
     ...definition(overrides),
   });
@@ -338,5 +340,142 @@ describe("the index color stops of a phenomenon", () => {
     expect(codeOf(saved("draft", {}, 7, null).changeStatus("published", 3))).toBe("phenomenon_without_index_color_stops");
     expect(codeOf(saved("archived", {}, 7, null).changeStatus("published", 3))).toBe("phenomenon_without_index_color_stops");
     expect(codeOf(saved("published", {}, 7, null).changeStatus("archived", 3))).toBe("ok");
+  });
+});
+
+describe("the notification settings of a phenomenon", () => {
+  // The refresh interval of `saved` is 120 minutes and its stops are [0, 5, 10].
+  const notifications: NotificationSettings = { threshold: 2.5, windowMinutes: 240, floorStop: 1 };
+  const notified = (status: PhenomenonStatus = "published", stops: number[] | null = [0, 5, 10]) => saved(status, {}, 7, stops, notifications);
+
+  it("start missing on a new draft, and cannot be set on creation", () => {
+    const withNotifications = { ...definition(), notifications } as PhenomenonDefinition;
+    expect(Phenomenon.checkNew(withNotifications)._unsafeUnwrap()).toMatchObject({ notifications: null });
+  });
+
+  it("are kept when a change leaves them out", () => {
+    const phenomenon = notified();
+    expect(codeOf(phenomenon.redefine(definition({ name: "Renamed" }), 3, { refreshIntervalMinutes: 240, indexColorStops: [0, 1] }))).toBe("ok");
+    expect(phenomenon.toProps()).toMatchObject({ notifications, revision: 4 });
+  });
+
+  it("are set and replaced when given, with or without a floor, increasing the revision once", () => {
+    const set = saved("published");
+    expect(codeOf(set.redefine(definition(), 3, { notifications: { threshold: 0.1, windowMinutes: 120 } }))).toBe("ok");
+    expect(set.toProps()).toMatchObject({ notifications: { threshold: 0.1, windowMinutes: 120 }, refreshIntervalMinutes: 120, revision: 4 });
+    expect(set.toProps().notifications).not.toHaveProperty("floorStop");
+
+    const replaced = notified();
+    const next = { threshold: 1e6, windowMinutes: 10080, floorStop: 2 };
+    expect(codeOf(replaced.redefine(definition(), 3, { notifications: next }))).toBe("ok");
+    expect(replaced.toProps()).toMatchObject({ notifications: next, indexColorStops: [0, 5, 10], revision: 4 });
+  });
+
+  it("are turned off with null, on any status", () => {
+    for (const status of ["draft", "published", "archived"] as const) {
+      const phenomenon = notified(status);
+      expect(codeOf(phenomenon.redefine(definition(), 3, { notifications: null }))).toBe("ok");
+      expect(phenomenon.toProps()).toMatchObject({ notifications: null, revision: 4 });
+    }
+  });
+
+  it("are not changed by a change made against an older revision", () => {
+    const phenomenon = notified();
+    expect(codeOf(phenomenon.redefine(definition(), 2, { notifications: null }))).toBe("phenomenon_revision_conflict");
+    expect(phenomenon.toProps()).toMatchObject({ notifications, revision: 3 });
+  });
+
+  describe("refuse a window shorter than the refresh interval", () => {
+    it("when the window is lowered under the interval, pointing at the window", () => {
+      const phenomenon = notified();
+      expect(errorOf(phenomenon.redefine(definition(), 3, { notifications: { ...notifications, windowMinutes: 119 } }))).toMatchObject({
+        code: "notification_window_too_short",
+        details: { path: "/notifications/windowMinutes" },
+      });
+      expect(phenomenon.toProps()).toMatchObject({ notifications, revision: 3 });
+    });
+
+    it("when notifications are turned on with a window under the interval, pointing at the window", () => {
+      const result = saved("published").redefine(definition(), 3, { notifications: { threshold: 1, windowMinutes: 60 } });
+      expect(errorOf(result)).toMatchObject({ code: "notification_window_too_short", details: { path: "/notifications/windowMinutes" } });
+    });
+
+    it("when the interval is raised over a kept window, pointing at the interval", () => {
+      for (const sent of [undefined, { ...notifications }]) {
+        const phenomenon = notified();
+        expect(errorOf(phenomenon.redefine(definition(), 3, { refreshIntervalMinutes: 241, notifications: sent }))).toMatchObject({
+          code: "notification_window_too_short",
+          details: { path: "/refreshIntervalMinutes" },
+        });
+        expect(phenomenon.toProps()).toMatchObject({ refreshIntervalMinutes: 120, notifications, revision: 3 });
+      }
+    });
+
+    it("when the interval is raised and the window moved too, pointing at the window", () => {
+      const result = notified().redefine(definition(), 3, { refreshIntervalMinutes: 600, notifications: { ...notifications, windowMinutes: 300 } });
+      expect(errorOf(result)).toMatchObject({ code: "notification_window_too_short", details: { path: "/notifications/windowMinutes" } });
+    });
+
+    it("but accept a window equal to the interval, and an interval raised as notifications are turned off", () => {
+      expect(codeOf(notified().redefine(definition(), 3, { refreshIntervalMinutes: 240 }))).toBe("ok");
+      expect(codeOf(notified().redefine(definition(), 3, { notifications: { ...notifications, windowMinutes: 120 } }))).toBe("ok");
+      expect(codeOf(notified().redefine(definition(), 3, { refreshIntervalMinutes: 43200, notifications: null }))).toBe("ok");
+    });
+  });
+
+  describe("refuse a floor that is not the position of a color stop", () => {
+    it("when the floor is raised past the last stop, pointing at the floor", () => {
+      const phenomenon = notified();
+      expect(errorOf(phenomenon.redefine(definition(), 3, { notifications: { ...notifications, floorStop: 3 } }))).toMatchObject({
+        code: "invalid_notification_floor",
+        details: { path: "/notifications/floorStop" },
+      });
+      expect(phenomenon.toProps()).toMatchObject({ notifications, revision: 3 });
+    });
+
+    it("when the stops are reduced under a kept floor, pointing at the stops", () => {
+      const onLastStop = { ...notifications, floorStop: 2 };
+      for (const sent of [undefined, { ...onLastStop }]) {
+        const phenomenon = saved("published", {}, 7, [0, 5, 10], onLastStop);
+        expect(errorOf(phenomenon.redefine(definition(), 3, { indexColorStops: [10, 0], notifications: sent }))).toMatchObject({
+          code: "invalid_notification_floor",
+          details: { path: "/indexColorStops" },
+        });
+        expect(phenomenon.toProps()).toMatchObject({ indexColorStops: [0, 5, 10], notifications: onLastStop, revision: 3 });
+      }
+    });
+
+    it("when a draft's stops are cleared under a kept floor, pointing at the stops", () => {
+      const phenomenon = notified("draft");
+      expect(errorOf(phenomenon.redefine(definition(), 3, { indexColorStops: null }))).toMatchObject({
+        code: "invalid_notification_floor",
+        details: { path: "/indexColorStops" },
+      });
+      expect(phenomenon.toProps()).toMatchObject({ indexColorStops: [0, 5, 10], notifications, revision: 3 });
+    });
+
+    it("when the phenomenon has no stops yet, pointing at the floor", () => {
+      const draft = saved("draft", {}, 7, null);
+      expect(errorOf(draft.redefine(definition(), 3, { notifications: { ...notifications, floorStop: 0 } }))).toMatchObject({
+        code: "invalid_notification_floor",
+        details: { path: "/notifications/floorStop" },
+      });
+    });
+
+    it("when the stops and the floor both change, pointing at the floor", () => {
+      const result = notified().redefine(definition(), 3, { indexColorStops: [0, 10], notifications: { ...notifications, floorStop: 2 } });
+      expect(errorOf(result)).toMatchObject({ code: "invalid_notification_floor", details: { path: "/notifications/floorStop" } });
+    });
+
+    it("but accept the first and the last stop, no floor without stops, and fewer stops with a lower floor", () => {
+      expect(codeOf(notified().redefine(definition(), 3, { notifications: { ...notifications, floorStop: 0 } }))).toBe("ok");
+      expect(codeOf(notified().redefine(definition(), 3, { notifications: { ...notifications, floorStop: 2 } }))).toBe("ok");
+      expect(codeOf(saved("draft", {}, 7, null).redefine(definition(), 3, { notifications: { threshold: 1, windowMinutes: 120 } }))).toBe("ok");
+      const fewer = notified();
+      expect(codeOf(fewer.redefine(definition(), 3, { indexColorStops: [0, 10], notifications: { ...notifications, floorStop: 0 } }))).toBe("ok");
+      expect(fewer.toProps()).toMatchObject({ indexColorStops: [0, 10], notifications: { floorStop: 0 }, revision: 4 });
+      const cleared = notified("draft");
+      expect(codeOf(cleared.redefine(definition(), 3, { indexColorStops: null, notifications: null }))).toBe("ok");
+    });
   });
 });

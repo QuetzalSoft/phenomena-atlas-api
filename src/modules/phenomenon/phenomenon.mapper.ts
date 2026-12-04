@@ -2,7 +2,7 @@ import type { Selectable } from "kysely";
 import type { Schemas } from "../../libs/api/contract.js";
 import type { PhenomenonTable } from "../../libs/db/database.js";
 import type { Characteristic } from "./domain/characteristic.js";
-import { type IndexSmoothing, Phenomenon, type PhenomenonDefinition } from "./domain/phenomenon.entity.js";
+import { type IndexSmoothing, type NotificationSettings, Phenomenon, type PhenomenonDefinition } from "./domain/phenomenon.entity.js";
 import type { WeightingExpression } from "./domain/weighting-expression.js";
 
 export type PhenomenonRow = Selectable<PhenomenonTable>;
@@ -91,6 +91,7 @@ export function phenomenonFromRow(row: PhenomenonRow): Phenomenon {
     categoryId: row.category_id,
     indexSmoothing: smoothingFromRow(row),
     indexColorStops: row.index_color_stops,
+    notifications: notificationsFromRow(row),
     revision: row.revision,
   });
 }
@@ -110,11 +111,39 @@ export function phenomenonResponse(row: PhenomenonRow): Schemas["Phenomenon"] {
     refreshIntervalMinutes: row.refresh_interval_minutes,
     indexSmoothing: smoothingFromRow(row),
     indexColorStops: row.index_color_stops,
+    notifications: notificationsFromRow(row),
     status: row.status,
     revision: row.revision,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
+}
+
+/**
+ * Notification settings from a request, rebuilt field by field like the definition, so that
+ * extra properties are not stored. Omitted stays undefined, so the current ones are kept.
+ */
+export function notificationsFromRequest(
+  input: Schemas["NotificationSettings"] | null | undefined,
+): NotificationSettings | null | undefined {
+  return (
+    input && {
+      threshold: input.threshold,
+      windowMinutes: input.windowMinutes,
+      ...(input.floorStop !== undefined && { floorStop: input.floorStop }),
+    }
+  );
+}
+
+/** The notification settings stored in a row, or null when there are none. Threshold and window are null together. */
+function notificationsFromRow(row: PhenomenonRow): NotificationSettings | null {
+  return row.notification_threshold === null || row.notification_window_minutes === null
+    ? null
+    : {
+        threshold: row.notification_threshold,
+        windowMinutes: row.notification_window_minutes,
+        ...(row.notification_floor_stop !== null && { floorStop: row.notification_floor_stop }),
+      };
 }
 
 /** The smoothing stored in a row, or null when it is not smoothed. Both columns are null or neither is. */

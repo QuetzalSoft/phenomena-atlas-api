@@ -3,7 +3,9 @@ import { type Characteristic, checkCharacteristics } from "./characteristic.js";
 import {
   IncompleteWeightingFunctionError,
   InvalidIndexColorStopsError,
+  InvalidNotificationFloorError,
   InvalidStatusTransitionError,
+  NotificationWindowTooShortError,
   type PhenomenonDefinitionError,
   PhenomenonNotDraftError,
   PhenomenonRevisionConflictError,
@@ -33,10 +35,21 @@ export interface IndexSmoothing {
   restValue: number;
 }
 
+/** When the subscribers of a phenomenon are told that a region's index worsened. ADR 0029. */
+export interface NotificationSettings {
+  /** How much the index must worsen, in the units of the index. */
+  threshold: number;
+  /** In whole minutes: how far back the new index is compared. Never shorter than the refresh interval. */
+  windowMinutes: number;
+  /** The position of one of the color stops, from 0, a region must be at or beyond. Absent: any value. */
+  floorStop?: number;
+}
+
 /**
- * How a phenomenon's index is recomputed and painted. Not part of the definition an admin
- * sends on creation, so a new phenomenon always starts with the defaults. Their ranges and
- * lengths are checked by the contract and the database, not here.
+ * How a phenomenon's index is recomputed and painted, and when its subscribers are told it
+ * worsened. Not part of the definition an admin sends on creation, so a new phenomenon always
+ * starts with the defaults. Their ranges and lengths are checked by the contract and the
+ * database, not here; how they fit together is checked here.
  */
 export interface IndexSettings {
   /** In whole minutes. ADR 0015. */
@@ -48,6 +61,8 @@ export interface IndexSettings {
    * for none, which only a draft may have. ADR 0022.
    */
   indexColorStops: number[] | null;
+  /** Null when nobody is told that a region worsened. ADR 0029. */
+  notifications: NotificationSettings | null;
 }
 
 /**
@@ -90,7 +105,8 @@ export class Phenomenon {
 
   /**
    * Checks a new phenomenon's definition. It starts as a draft, which may hold blanks and
-   * have no category, with the default refresh interval and an index that is not smoothed.
+   * have no category, with the default refresh interval, an index that is not smoothed, no
+   * color stops and no notifications.
    */
   static checkNew(definition: PhenomenonDefinition, categoryId: number | null = null): Result<NewPhenomenon, PhenomenonDefinitionError> {
     return checkDefinition(definition, [], "draft").map(() => ({
@@ -98,6 +114,7 @@ export class Phenomenon {
       refreshIntervalMinutes: DEFAULT_REFRESH_INTERVAL_MINUTES,
       indexSmoothing: null,
       indexColorStops: null,
+      notifications: null,
       categoryId,
     }));
   }
@@ -126,7 +143,8 @@ export class Phenomenon {
    * Replaces the definition as a whole, if it was made against the latest revision. The index
    * settings and the category are the exceptions: when undefined, the current one is kept, so
    * a client that does not know about them cannot reset them. A null category or null color
-   * stops leave the phenomenon without them, which only a draft may be.
+   * stops leave the phenomenon without them, which only a draft may be. Null notifications turn
+   * them off.
    */
   redefine(
     definition: PhenomenonDefinition,
@@ -152,13 +170,21 @@ export class Phenomenon {
     if (stops === null && this.props.status !== "draft") {
       return err(new PhenomenonWithoutIndexColorStopsError());
     }
+    const interval = settings.refreshIntervalMinutes ?? this.props.refreshIntervalMinutes;
+    const notifications = settings.notifications === undefined ? this.props.notifications : settings.notifications;
+    const fits = checkNotifications(notifications, interval, stops, this.props);
+    if (fits.isErr()) {
+      return err(fits.error);
+    }
     this.props = {
       ...this.props,
       ...definition,
-      refreshIntervalMinutes: settings.refreshIntervalMinutes ?? this.props.refreshIntervalMinutes,
+      refreshIntervalMinutes: interval,
       // Null is a value here: it stops smoothing.
       indexSmoothing: settings.indexSmoothing === undefined ? this.props.indexSmoothing : settings.indexSmoothing && { ...settings.indexSmoothing },
       indexColorStops: stops === null ? null : [...stops],
+      // Null is a value here too: it turns notifications off.
+      notifications: notifications && { ...notifications },
       categoryId: category,
       revision: this.props.revision + 1,
     };
@@ -211,6 +237,36 @@ export class Phenomenon {
 function isStrictlyMonotonic(stops: readonly number[]): boolean {
   const steps = stops.slice(1).map((stop, i) => stop - (stops[i] as number));
   return steps.every((step) => step > 0) || steps.every((step) => step < 0);
+}
+
+/**
+ * Whether notification settings fit the refresh interval and the color stops they will be saved
+ * with (ADR 0029). Either side may be what the change moved, so each error points at the side
+ * that moved while the other was kept, and at the notifications otherwise.
+ */
+function checkNotifications(
+  notifications: NotificationSettings | null,
+  interval: number,
+  stops: readonly number[] | null,
+  current: IndexSettings,
+): Result<void, NotificationWindowTooShortError | InvalidNotificationFloorError> {
+  if (notifications === null) {
+    return ok(undefined);
+  }
+  if (notifications.windowMinutes < interval) {
+    const onlyIntervalMoved = interval !== current.refreshIntervalMinutes && notifications.windowMinutes === current.notifications?.windowMinutes;
+    return err(new NotificationWindowTooShortError(onlyIntervalMoved ? "/refreshIntervalMinutes" : "/notifications/windowMinutes"));
+  }
+  const floor = notifications.floorStop;
+  if (floor !== undefined && (stops === null || floor >= stops.length)) {
+    const onlyStopsMoved = !sameStops(stops, current.indexColorStops) && floor === current.notifications?.floorStop;
+    return err(new InvalidNotificationFloorError(onlyStopsMoved ? "/indexColorStops" : "/notifications/floorStop"));
+  }
+  return ok(undefined);
+}
+
+function sameStops(a: readonly number[] | null, b: readonly number[] | null): boolean {
+  return a === null || b === null ? a === b : a.length === b.length && a.every((stop, i) => stop === b[i]);
 }
 
 function checkDefinition(

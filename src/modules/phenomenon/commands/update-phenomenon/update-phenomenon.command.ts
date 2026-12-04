@@ -8,8 +8,9 @@ import type {
 } from "../../domain/phenomenon.errors.js";
 
 /**
- * Replaces a phenomenon's definition as a whole. An omitted index setting or category keeps
- * the current one; a null category leaves the phenomenon without one.
+ * Replaces a phenomenon's definition as a whole. An omitted index setting, notification
+ * settings or category keeps the current one; a null category leaves the phenomenon without
+ * one, and null notification settings turn notifications off.
  */
 export class UpdatePhenomenonCommand extends Command<
   Result<void, PhenomenonDefinitionError | PhenomenonNotFoundError | PhenomenonRevisionConflictError>
