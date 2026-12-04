@@ -45,6 +45,7 @@ describe("accounts", () => {
         lastName: "Tester",
         email,
         role: "user",
+        locale: "es",
         createdAt: expect.any(String) as string,
       });
       expect(await myAccount(token)).toEqual(account);

@@ -49,7 +49,7 @@ export function testAuthEnv(): Record<string, string> {
  * People who exist only in the test Keycloak, so each spec can sign in as someone no other
  * spec touches. Their password is their username.
  */
-export const testUsernames = ["alice", "bob", "carol", "dave", "erin", "frank", "grace", "heidi", "ivan", "judy", "karl", "lena", "mike", "nina", "oscar", "olga", "quinn", "pete", "rita", "sam", "tina", "uma", "vera"] as const;
+export const testUsernames = ["alice", "bob", "carol", "dave", "erin", "frank", "grace", "heidi", "ivan", "judy", "karl", "lena", "mike", "nina", "oscar", "olga", "quinn", "pete", "rita", "sam", "tess", "tina", "uma", "vera", "wendy", "xavier", "yara"] as const;
 export type TestUsername = (typeof testUsernames)[number];
 
 /** The profile Keycloak holds for a test user, and so the one their tokens carry. */
@@ -89,4 +89,16 @@ export async function issueAdminToken(): Promise<string> {
   }
   const { access_token } = (await response.json()) as { access_token: string };
   return access_token;
+}
+
+/** The attributes Keycloak holds for a user, read the way the API's service account reads them. */
+export async function keycloakAttributes(subject: string): Promise<Record<string, string[]>> {
+  const response = await fetch(`${testKeycloakAdminOptions().adminUrl}/users/${encodeURIComponent(subject)}`, {
+    headers: { authorization: `Bearer ${await issueAdminToken()}` },
+  });
+  if (!response.ok) {
+    throw new Error(`Keycloak refused to read the user: ${response.status}`);
+  }
+  const user = (await response.json()) as { attributes?: Record<string, string[]> };
+  return user.attributes ?? {};
 }

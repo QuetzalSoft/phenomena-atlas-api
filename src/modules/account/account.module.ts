@@ -6,6 +6,8 @@ import { ChangeAccountRoleHttpController } from "./commands/change-account-role/
 import { ChangeAccountRoleService } from "./commands/change-account-role/change-account-role.service.js";
 import { UpdateAccountProfileHttpController } from "./commands/update-account-profile/update-account-profile.http.controller.js";
 import { UpdateAccountProfileService } from "./commands/update-account-profile/update-account-profile.service.js";
+import { UpdateMyLocaleHttpController } from "./commands/update-my-locale/update-my-locale.http.controller.js";
+import { UpdateMyLocaleService } from "./commands/update-my-locale/update-my-locale.service.js";
 import { UpdateMyProfileHttpController } from "./commands/update-my-profile/update-my-profile.http.controller.js";
 import { UpdateMyProfileService } from "./commands/update-my-profile/update-my-profile.service.js";
 import { AccountRepository } from "./database/account.repository.js";
@@ -23,6 +25,7 @@ import { ListAccountsQueryHandler } from "./queries/list-accounts/list-accounts.
     // `accounts/me/profile` must come before `accounts/:accountId/profile`, or "me" is taken for an id.
     UpdateMyProfileHttpController,
     UpdateAccountProfileHttpController,
+    UpdateMyLocaleHttpController,
   ],
   providers: [
     { provide: ACCOUNT_REPOSITORY, useClass: AccountRepository },
@@ -34,6 +37,7 @@ import { ListAccountsQueryHandler } from "./queries/list-accounts/list-accounts.
     ChangeAccountRoleService,
     UpdateMyProfileService,
     UpdateAccountProfileService,
+    UpdateMyLocaleService,
   ],
 })
 export class AccountModule {}

@@ -1,4 +1,5 @@
 import { createRemoteJWKSet, errors, jwtVerify } from "jose";
+import { localeOf, type Locale } from "../locale/locale.js";
 
 export interface AccessTokenOptions {
   /** The `iss` every token must carry: the Keycloak realm URL. */
@@ -19,6 +20,11 @@ export interface Principal {
   firstName?: string;
   lastName?: string;
   email?: string;
+  /**
+   * The language the token says the person was using, when it is one of the product's. It
+   * only starts a new account: after that, the account's own language rules.
+   */
+  locale?: Locale;
   /** When the token was issued. It tells whether the profile it carries predates an edit. */
   issuedAt?: Date;
 }
@@ -56,6 +62,11 @@ function stringClaim<K extends string>(key: K, value: unknown): Partial<Record<K
   return typeof value === "string" && value ? ({ [key]: value } as Record<K, string>) : {};
 }
 
+function optionalLocale(claim: unknown): { locale?: Locale } {
+  const locale = localeOf(claim);
+  return locale ? { locale } : {};
+}
+
 /** Checks an access token's signature, issuer, audience and expiry. */
 export class AccessTokenVerifier {
   private readonly keys: ReturnType<typeof createRemoteJWKSet>;
@@ -80,6 +91,7 @@ export class AccessTokenVerifier {
         ...stringClaim("firstName", payload.given_name),
         ...stringClaim("lastName", payload.family_name),
         ...stringClaim("email", payload.email),
+        ...optionalLocale(payload.locale),
         ...(typeof payload.iat === "number" && { issuedAt: new Date(payload.iat * 1000) }),
       };
     } catch (error) {

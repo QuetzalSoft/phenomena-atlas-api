@@ -1,5 +1,6 @@
 import { err, ok, type Result } from "neverthrow";
 import { OwnRoleChangeForbiddenError } from "./account.errors.js";
+import type { Locale } from "../../../libs/locale/locale.js";
 import type { Role } from "./role.js";
 
 export interface AccountProps {
@@ -13,6 +14,8 @@ export interface AccountProps {
   lastName?: string;
   email?: string;
   role: Role;
+  /** The language the owner prefers, for the interface and the mail. */
+  locale: Locale;
   createdAt: Date;
   /** When the details were last edited through the API, absent if they never were. */
   profileUpdatedAt?: Date;
@@ -70,6 +73,11 @@ export class Account {
     this.props.name = `${edit.firstName} ${edit.lastName}`;
     this.props.email = edit.email ?? this.props.email;
     this.props.profileUpdatedAt = at;
+  }
+
+  /** The owner chooses their language, once the identity provider has it. */
+  changeLocale(locale: Locale): void {
+    this.props.locale = locale;
   }
 
   /**

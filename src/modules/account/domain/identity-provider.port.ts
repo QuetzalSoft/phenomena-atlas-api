@@ -1,4 +1,5 @@
 import type { Result } from "neverthrow";
+import type { Locale } from "../../../libs/locale/locale.js";
 import type {
   AccountUpdateUnavailableError,
   EmailAlreadyInUseError,
@@ -18,4 +19,9 @@ export interface IdentityProviderPort {
    * identity provider keeps them, which may differ from `edit`, such as an email in lower case.
    */
   updateProfile(subject: string, edit: ProfileEdit): Promise<Result<ProfileEdit, UpdateProfileError>>;
+  /**
+   * Writes the person's language, which the identity provider uses for its own pages and mail.
+   * It changes it or reports that it could not.
+   */
+  updateLocale(subject: string, locale: Locale): Promise<Result<void, AccountUpdateUnavailableError>>;
 }

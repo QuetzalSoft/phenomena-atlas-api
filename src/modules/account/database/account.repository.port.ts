@@ -14,6 +14,8 @@ export interface AccountRepositoryPort {
   ensureForSubject(subject: string): Promise<{ account: Account; created: boolean }>;
   /** Writes the account's role only, so a role change never overwrites details edited meanwhile. */
   save(account: Account): Promise<void>;
+  /** Writes the account's language only. */
+  saveLocale(account: Account): Promise<void>;
   /** Writes the account's details and when they were edited, and not its role. */
   saveProfile(account: Account): Promise<void>;
   /** Runs `work` in one transaction. See TransactionManager.run. */

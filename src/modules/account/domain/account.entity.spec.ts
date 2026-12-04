@@ -3,7 +3,7 @@ import { Account } from "./account.entity.js";
 import { OwnRoleChangeForbiddenError } from "./account.errors.js";
 import { type Role, roleSatisfies, roles } from "./role.js";
 
-const account = (id: string, role: Role) => Account.restore({ id, subject: `subject-${id}`, role, createdAt: new Date() });
+const account = (id: string, role: Role) => Account.restore({ id, subject: `subject-${id}`, role, locale: "es", createdAt: new Date() });
 
 describe("roles", () => {
   it("form a hierarchy: each role includes the ones below it", () => {
@@ -35,5 +35,13 @@ describe("Account", () => {
 
     expect(result._unsafeUnwrapErr()).toBeInstanceOf(OwnRoleChangeForbiddenError);
     expect(admin.role).toBe("admin");
+  });
+
+  it("changes its language", () => {
+    const owner = account("a", "user");
+
+    owner.changeLocale("en");
+
+    expect(owner.toProps().locale).toBe("en");
   });
 });
