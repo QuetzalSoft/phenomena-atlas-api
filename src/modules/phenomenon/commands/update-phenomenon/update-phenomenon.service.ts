@@ -27,6 +27,7 @@ export class UpdatePhenomenonService implements ICommandHandler<UpdatePhenomenon
     definition,
     settings,
     categoryId,
+    formalComplaint,
   }: UpdatePhenomenonCommand): Promise<Result<void, PhenomenonDefinitionError | PhenomenonNotFoundError | PhenomenonRevisionConflictError>> {
     // Nothing is written before the checks pass, so a refusal needs no rollback.
     return this.phenomena.transaction(async () => {
@@ -35,7 +36,7 @@ export class UpdatePhenomenonService implements ICommandHandler<UpdatePhenomenon
         return err(new PhenomenonNotFoundError());
       }
       const previousInterval = phenomenon.refreshIntervalMinutes;
-      const redefined = phenomenon.redefine(definition, baseRevision, settings, categoryId);
+      const redefined = phenomenon.redefine(definition, baseRevision, settings, categoryId, formalComplaint);
       if (redefined.isErr()) {
         return err(redefined.error);
       }
@@ -44,9 +45,10 @@ export class UpdatePhenomenonService implements ICommandHandler<UpdatePhenomenon
         return err(new UnknownCategoryError());
       }
       await this.phenomena.save(phenomenon);
-      // Only a published phenomenon has a schedule and an index. Any change to it is
-      // recomputed at once, in the same transaction (ADR 0018).
-      if (phenomenon.status === "published") {
+      // Only a published phenomenon has a schedule and an index. Any change to it that can
+      // change its map is recomputed at once, in the same transaction (ADR 0018); one to the
+      // formal complaint alone is not (ADR 0030).
+      if (phenomenon.status === "published" && phenomenon.mapChanged) {
         if (phenomenon.refreshIntervalMinutes !== previousInterval) {
           await this.indexes.schedule(id, phenomenon.refreshIntervalMinutes);
         }

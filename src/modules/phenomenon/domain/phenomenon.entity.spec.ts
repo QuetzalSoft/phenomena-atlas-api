@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Characteristic } from "./characteristic.js";
-import { type NotificationSettings, Phenomenon, type PhenomenonDefinition, type PhenomenonStatus } from "./phenomenon.entity.js";
+import { type FormalComplaint, type NotificationSettings, Phenomenon, type PhenomenonDefinition, type PhenomenonStatus } from "./phenomenon.entity.js";
 import type { WeightingExpression } from "./weighting-expression.js";
 
 const victims: Characteristic = { type: "number", key: "victims", label: "Victims", required: true, retired: false, integer: true, minimum: 0 };
@@ -40,6 +40,7 @@ const saved = (
   categoryId: number | null = 7,
   indexColorStops: number[] | null = [0, 5, 10],
   notifications: NotificationSettings | null = null,
+  formalComplaint: FormalComplaint = { message: "", contacts: [] },
 ) =>
   Phenomenon.restore({
     id: 1,
@@ -50,6 +51,8 @@ const saved = (
     indexColorStops,
     notifications,
     categoryId,
+    formalComplaint,
+    mapRevision: 2,
     ...definition(overrides),
   });
 
@@ -477,5 +480,65 @@ describe("the notification settings of a phenomenon", () => {
       const cleared = notified("draft");
       expect(codeOf(cleared.redefine(definition(), 3, { indexColorStops: null, notifications: null }))).toBe("ok");
     });
+  });
+});
+
+describe("the formal complaint of a phenomenon", () => {
+  const siapa = { label: "SIAPA", phones: ["073"], emails: ["quejas@siapa.gob.mx"] };
+  const complaint = { message: "A report does not replace a complaint.", contacts: [siapa] };
+
+  it("starts empty on a new draft", () => {
+    expect(Phenomenon.checkNew(definition())._unsafeUnwrap()).toMatchObject({ formalComplaint: { message: "", contacts: [] } });
+  });
+
+  it("is kept when a change leaves it out, and replaced when given", () => {
+    const kept = saved("published", {}, 7, [0, 5, 10], null, complaint);
+    expect(codeOf(kept.redefine(definition(), 3))).toBe("ok");
+    expect(kept.toProps().formalComplaint).toEqual(complaint);
+
+    const replaced = saved("published", {}, 7, [0, 5, 10], null, complaint);
+    expect(codeOf(replaced.redefine(definition(), 3, {}, undefined, { message: "", contacts: [] }))).toBe("ok");
+    expect(replaced.toProps()).toMatchObject({ formalComplaint: { message: "", contacts: [] }, revision: 4 });
+  });
+
+  it("takes contacts with only phones or only emails, but refuses one with neither", () => {
+    const phenomenon = saved("published");
+    const phoneOnly = { label: "Línea 103", phones: ["103"], emails: [] };
+    const emailOnly = { label: "Fiscalía", phones: [], emails: ["denuncias@example.org"] };
+    expect(codeOf(phenomenon.redefine(definition(), 3, {}, undefined, { message: "", contacts: [phoneOnly, emailOnly] }))).toBe("ok");
+    const result = phenomenon.redefine(definition(), 4, {}, undefined, { message: "", contacts: [phoneOnly, { label: "Nobody", phones: [], emails: [] }] });
+    expect(errorOf(result)).toMatchObject({ code: "complaint_contact_without_way", details: { path: "/formalComplaint/contacts/1" } });
+    expect(phenomenon.toProps()).toMatchObject({ revision: 4, formalComplaint: { contacts: [phoneOnly, emailOnly] } });
+  });
+
+  it("does not change the map when it is all that changed", () => {
+    const phenomenon = saved("published");
+    expect(codeOf(phenomenon.redefine(definition(), 3, {}, undefined, complaint))).toBe("ok");
+    expect(phenomenon.toProps()).toMatchObject({ revision: 4, mapRevision: 2 });
+    expect(phenomenon.mapChanged).toBe(false);
+  });
+
+  it("does not hide another change made with it, nor settings sent back as they were", () => {
+    const resent = saved("published");
+    expect(codeOf(resent.redefine(definition(), 3, { refreshIntervalMinutes: 120, indexColorStops: [0, 5, 10] }, 7, complaint))).toBe("ok");
+    expect(resent.mapChanged).toBe(false);
+
+    const renamed = saved("published");
+    expect(codeOf(renamed.redefine(definition({ name: "Violence" }), 3, {}, undefined, complaint))).toBe("ok");
+    expect(renamed.toProps()).toMatchObject({ revision: 4, mapRevision: 4 });
+    expect(renamed.mapChanged).toBe(true);
+  });
+
+  it("compares characteristics whatever the order of their keys, as they come back from the database", () => {
+    const stored = saved("published", { characteristics: [{ retired: false, required: false, label: "Weapon involved", key: "weapon", type: "boolean" }], weightingFunction: count });
+    const result = stored.redefine(definition({ characteristics: [weapon], weightingFunction: count }), 3, {}, undefined, complaint);
+    expect(codeOf(result)).toBe("ok");
+    expect(stored.mapChanged).toBe(false);
+  });
+
+  it("moves the map revision with a change of status", () => {
+    const phenomenon = saved("published");
+    expect(codeOf(phenomenon.changeStatus("archived", 3))).toBe("ok");
+    expect(phenomenon.toProps()).toMatchObject({ revision: 4, mapRevision: 4 });
   });
 });

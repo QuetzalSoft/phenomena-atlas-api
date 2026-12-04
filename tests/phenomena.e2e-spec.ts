@@ -92,6 +92,7 @@ describe("phenomena", () => {
       indexSmoothing?: { halfLifeMinutes: number; restValue: number } | null;
       indexColorStops?: number[] | null;
       notifications?: Schemas["NotificationSettings"] | null;
+      formalComplaint?: Schemas["FormalComplaint"];
     },
     token = admin,
   ) =>
@@ -324,6 +325,61 @@ describe("phenomena", () => {
       const published = await publish(await create());
       const response = await update(published, { ...definition(), indexColorStops: null }).expect(400);
       expect(response.body).toMatchObject({ code: "phenomenon_without_index_color_stops", details: { path: "/indexColorStops" } });
+    });
+
+    describe("formal complaint", () => {
+      const formalComplaint: Schemas["FormalComplaint"] = {
+        message: "A report here feeds the map. It is not a complaint.\nTo complain, call or write to:",
+        contacts: [
+          { label: "Línea 103", phones: ["103"], emails: [] },
+          { label: "Fiscalía del Estado", phones: ["+52 33 3837 6000", "33 3030 2900"], emails: ["denuncias@example.org"] },
+        ],
+      };
+      const read = async (phenomenon: Phenomenon) =>
+        (await http().get(`/phenomena/${phenomenon.id}`).auth(admin, { type: "bearer" }).expect(200)).body as Phenomenon;
+
+      it("starts empty, is saved trimmed and shown to everyone, is kept when left out and cleared when emptied", async () => {
+        const created = await create();
+        expect(created.formalComplaint).toEqual({ message: "", contacts: [] });
+
+        const padded = { message: `  ${formalComplaint.message}  `, contacts: [{ label: " Línea 103 ", phones: ["103"], emails: [] }, formalComplaint.contacts[1]!] };
+        const saved = (await update(created, { ...definition(), formalComplaint: padded }).expect(200)).body as Phenomenon;
+        expect(saved).toMatchObject({ formalComplaint, revision: 2 });
+        const published = await publish(saved);
+        const anonymous = await http().get(`/phenomena/${published.id}`).expect(200);
+        expect(anonymous.body).toMatchObject({ formalComplaint });
+
+        const kept = (await update(published, { ...definition(), name: "Renamed" }).expect(200)).body as Phenomenon;
+        expect(kept).toMatchObject({ name: "Renamed", formalComplaint });
+
+        const cleared = (await update(kept, { ...definition(), formalComplaint: { message: "", contacts: [] } }).expect(200)).body as Phenomenon;
+        expect(await read(cleared)).toMatchObject({ formalComplaint: { message: "", contacts: [] } });
+      });
+
+      it("refuses a contact with no phone and no email, pointing at it", async () => {
+        const created = await create();
+        const body = { ...definition(), formalComplaint: { message: "", contacts: [formalComplaint.contacts[0]!, { label: "Nobody", phones: [], emails: [] }] } };
+        const response = await update(created, body).expect(400);
+        expect(response.body).toMatchObject({ code: "complaint_contact_without_way", details: { path: "/formalComplaint/contacts/1" } });
+        expect(await read(created)).toMatchObject({ revision: 1, formalComplaint: { message: "", contacts: [] } });
+      });
+
+      it.each([
+        ["a phone with letters", { label: "SIAPA", phones: ["073-ABC"], emails: [] }],
+        ["a phone too short", { label: "SIAPA", phones: ["1"], emails: [] }],
+        ["an email without a domain", { label: "SIAPA", phones: [], emails: ["quejas@"] }],
+        ["a blank label", { label: "   ", phones: ["073"], emails: [] }],
+      ])("refuses %s through the contract", async (_, contact) => {
+        const created = await create();
+        await update(created, { ...definition(), formalComplaint: { message: "", contacts: [contact] } }).expect(400);
+      });
+
+      it("refuses a message longer than 2000 characters and more than 10 contacts", async () => {
+        const created = await create();
+        await update(created, { ...definition(), formalComplaint: { message: "x".repeat(2001), contacts: [] } }).expect(400);
+        const many = Array.from({ length: 11 }, (_, i) => ({ label: `Line ${i}`, phones: ["073"], emails: [] }));
+        await update(created, { ...definition(), formalComplaint: { message: "", contacts: many } }).expect(400);
+      });
     });
 
     describe("notifications", () => {

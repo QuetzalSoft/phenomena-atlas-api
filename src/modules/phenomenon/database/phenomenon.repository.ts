@@ -27,6 +27,7 @@ export class PhenomenonRepository implements PhenomenonRepositoryPort {
         index_rest_value: phenomenon.indexSmoothing?.restValue ?? null,
         index_color_stops: phenomenon.indexColorStops,
         ...notificationColumns(phenomenon.notifications),
+        formal_complaint: JSON.stringify(phenomenon.formalComplaint),
       })
       .returning("id")
       .executeTakeFirstOrThrow();
@@ -54,8 +55,11 @@ export class PhenomenonRepository implements PhenomenonRepositoryPort {
         index_rest_value: props.indexSmoothing?.restValue ?? null,
         index_color_stops: props.indexColorStops,
         ...notificationColumns(props.notifications),
+        formal_complaint: JSON.stringify(props.formalComplaint),
         revision: props.revision,
+        map_revision: props.mapRevision,
         updated_at: sql`now()`,
+        ...(phenomenon.mapChanged && { map_changed_at: sql<Date>`now()` }),
       })
       .where("id", "=", props.id)
       .execute();

@@ -1,6 +1,6 @@
 import { Command } from "@nestjs/cqrs";
 import type { Result } from "neverthrow";
-import type { IndexSettingsChange, PhenomenonDefinition } from "../../domain/phenomenon.entity.js";
+import type { FormalComplaint, IndexSettingsChange, PhenomenonDefinition } from "../../domain/phenomenon.entity.js";
 import type {
   PhenomenonDefinitionError,
   PhenomenonNotFoundError,
@@ -9,8 +9,8 @@ import type {
 
 /**
  * Replaces a phenomenon's definition as a whole. An omitted index setting, notification
- * settings or category keeps the current one; a null category leaves the phenomenon without
- * one, and null notification settings turn notifications off.
+ * settings, category or formal complaint keeps the current one; a null category leaves the
+ * phenomenon without one, and null notification settings turn notifications off.
  */
 export class UpdatePhenomenonCommand extends Command<
   Result<void, PhenomenonDefinitionError | PhenomenonNotFoundError | PhenomenonRevisionConflictError>
@@ -21,6 +21,7 @@ export class UpdatePhenomenonCommand extends Command<
     readonly definition: PhenomenonDefinition,
     readonly settings: IndexSettingsChange = {},
     readonly categoryId?: number | null,
+    readonly formalComplaint?: FormalComplaint,
   ) {
     super();
   }

@@ -2,7 +2,7 @@ import type { Selectable } from "kysely";
 import type { Schemas } from "../../libs/api/contract.js";
 import type { PhenomenonTable } from "../../libs/db/database.js";
 import type { Characteristic } from "./domain/characteristic.js";
-import { type IndexSmoothing, type NotificationSettings, Phenomenon, type PhenomenonDefinition } from "./domain/phenomenon.entity.js";
+import { type FormalComplaint, type IndexSmoothing, type NotificationSettings, Phenomenon, type PhenomenonDefinition } from "./domain/phenomenon.entity.js";
 import type { WeightingExpression } from "./domain/weighting-expression.js";
 
 export type PhenomenonRow = Selectable<PhenomenonTable>;
@@ -19,6 +19,20 @@ export function definitionFromRequest(body: Schemas["PhenomenonDefinitionFields"
     characteristics: body.characteristics.map(characteristicFrom),
     weightingFunction: expressionFrom(body.weightingFunction),
   };
+}
+
+/** A formal complaint from a request, rebuilt field by field and trimmed. Undefined when omitted. */
+export function formalComplaintFromRequest(body: Schemas["FormalComplaint"] | undefined): FormalComplaint | undefined {
+  return (
+    body && {
+      message: body.message.trim(),
+      contacts: body.contacts.map((contact) => ({
+        label: contact.label.trim(),
+        phones: contact.phones.map((phone) => phone.trim()),
+        emails: contact.emails.map((email) => email.trim()),
+      })),
+    }
+  );
 }
 
 function characteristicFrom(input: Schemas["Characteristic"]): Characteristic {
@@ -92,7 +106,10 @@ export function phenomenonFromRow(row: PhenomenonRow): Phenomenon {
     indexSmoothing: smoothingFromRow(row),
     indexColorStops: row.index_color_stops,
     notifications: notificationsFromRow(row),
+    // Only ever written from a checked domain value.
+    formalComplaint: row.formal_complaint as FormalComplaint,
     revision: row.revision,
+    mapRevision: row.map_revision,
   });
 }
 
@@ -112,6 +129,7 @@ export function phenomenonResponse(row: PhenomenonRow): Schemas["Phenomenon"] {
     indexSmoothing: smoothingFromRow(row),
     indexColorStops: row.index_color_stops,
     notifications: notificationsFromRow(row),
+    formalComplaint: row.formal_complaint as Schemas["FormalComplaint"],
     status: row.status,
     revision: row.revision,
     createdAt: row.created_at.toISOString(),
