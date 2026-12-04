@@ -100,6 +100,7 @@ export async function insertPhenomenon(
       characteristics: JSON.stringify(characteristics),
       weighting_function: JSON.stringify(weightingFunction),
       revision,
+      map_revision: revision,
       refresh_interval_minutes: 60,
       category_id: categoryId,
       index_half_life_minutes: indexSmoothing?.halfLifeMinutes ?? null,

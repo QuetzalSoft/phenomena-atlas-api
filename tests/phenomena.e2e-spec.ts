@@ -87,7 +87,13 @@ describe("phenomena", () => {
 
   const update = (
     phenomenon: Phenomenon,
-    body: Definition & { refreshIntervalMinutes?: number; indexSmoothing?: { halfLifeMinutes: number; restValue: number } | null; indexColorStops?: number[] | null },
+    body: Definition & {
+      refreshIntervalMinutes?: number;
+      indexSmoothing?: { halfLifeMinutes: number; restValue: number } | null;
+      indexColorStops?: number[] | null;
+      notifications?: Schemas["NotificationSettings"] | null;
+      formalComplaint?: Schemas["FormalComplaint"];
+    },
     token = admin,
   ) =>
     http()
@@ -107,6 +113,11 @@ describe("phenomena", () => {
 
     it("starts with a refresh interval of 60 minutes and an index that is not smoothed", async () => {
       expect(await create()).toMatchObject({ refreshIntervalMinutes: 60, indexSmoothing: null });
+    });
+
+    it("starts without notifications, even when the body carries some", async () => {
+      const body = { ...definition(), notifications: { threshold: 1, windowMinutes: 60 } };
+      expect(await create(body as Definition)).toMatchObject({ notifications: null });
     });
 
     it("keeps a half-built function in a draft", async () => {
@@ -314,6 +325,130 @@ describe("phenomena", () => {
       const published = await publish(await create());
       const response = await update(published, { ...definition(), indexColorStops: null }).expect(400);
       expect(response.body).toMatchObject({ code: "phenomenon_without_index_color_stops", details: { path: "/indexColorStops" } });
+    });
+
+    describe("formal complaint", () => {
+      const formalComplaint: Schemas["FormalComplaint"] = {
+        message: "A report here feeds the map. It is not a complaint.\nTo complain, call or write to:",
+        contacts: [
+          { label: "Línea 103", phones: ["103"], emails: [] },
+          { label: "Fiscalía del Estado", phones: ["+52 33 3837 6000", "33 3030 2900"], emails: ["denuncias@example.org"] },
+        ],
+      };
+      const read = async (phenomenon: Phenomenon) =>
+        (await http().get(`/phenomena/${phenomenon.id}`).auth(admin, { type: "bearer" }).expect(200)).body as Phenomenon;
+
+      it("starts empty, is saved trimmed and shown to everyone, is kept when left out and cleared when emptied", async () => {
+        const created = await create();
+        expect(created.formalComplaint).toEqual({ message: "", contacts: [] });
+
+        const padded = { message: `  ${formalComplaint.message}  `, contacts: [{ label: " Línea 103 ", phones: ["103"], emails: [] }, formalComplaint.contacts[1]!] };
+        const saved = (await update(created, { ...definition(), formalComplaint: padded }).expect(200)).body as Phenomenon;
+        expect(saved).toMatchObject({ formalComplaint, revision: 2 });
+        const published = await publish(saved);
+        const anonymous = await http().get(`/phenomena/${published.id}`).expect(200);
+        expect(anonymous.body).toMatchObject({ formalComplaint });
+
+        const kept = (await update(published, { ...definition(), name: "Renamed" }).expect(200)).body as Phenomenon;
+        expect(kept).toMatchObject({ name: "Renamed", formalComplaint });
+
+        const cleared = (await update(kept, { ...definition(), formalComplaint: { message: "", contacts: [] } }).expect(200)).body as Phenomenon;
+        expect(await read(cleared)).toMatchObject({ formalComplaint: { message: "", contacts: [] } });
+      });
+
+      it("refuses a contact with no phone and no email, pointing at it", async () => {
+        const created = await create();
+        const body = { ...definition(), formalComplaint: { message: "", contacts: [formalComplaint.contacts[0]!, { label: "Nobody", phones: [], emails: [] }] } };
+        const response = await update(created, body).expect(400);
+        expect(response.body).toMatchObject({ code: "complaint_contact_without_way", details: { path: "/formalComplaint/contacts/1" } });
+        expect(await read(created)).toMatchObject({ revision: 1, formalComplaint: { message: "", contacts: [] } });
+      });
+
+      it.each([
+        ["a phone with letters", { label: "SIAPA", phones: ["073-ABC"], emails: [] }],
+        ["a phone too short", { label: "SIAPA", phones: ["1"], emails: [] }],
+        ["an email without a domain", { label: "SIAPA", phones: [], emails: ["quejas@"] }],
+        ["a blank label", { label: "   ", phones: ["073"], emails: [] }],
+      ])("refuses %s through the contract", async (_, contact) => {
+        const created = await create();
+        await update(created, { ...definition(), formalComplaint: { message: "", contacts: [contact] } }).expect(400);
+      });
+
+      it("refuses a message longer than 2000 characters and more than 10 contacts", async () => {
+        const created = await create();
+        await update(created, { ...definition(), formalComplaint: { message: "x".repeat(2001), contacts: [] } }).expect(400);
+        const many = Array.from({ length: 11 }, (_, i) => ({ label: `Line ${i}`, phones: ["073"], emails: [] }));
+        await update(created, { ...definition(), formalComplaint: { message: "", contacts: many } }).expect(400);
+      });
+    });
+
+    describe("notifications", () => {
+      const notifications = { threshold: 2.5, windowMinutes: 240, floorStop: 1 };
+      /** A draft with three stops and notifications on, at revision 3. */
+      const notified = async () => {
+        const painted = await giveColorStops(app, admin, await create(), [0, 5, 10]);
+        return (await update(painted, { ...definition(), notifications }).expect(200)).body as Phenomenon;
+      };
+      const read = async (phenomenon: Phenomenon) =>
+        (await http().get(`/phenomena/${phenomenon.id}`).auth(admin, { type: "bearer" }).expect(200)).body as Phenomenon;
+
+      it("saves them, returns them on every read, keeps them when a change leaves them out, and turns them off on null", async () => {
+        const saved = await notified();
+        expect(saved).toMatchObject({ notifications, revision: 3 });
+        expect(await read(saved)).toMatchObject({ notifications, revision: 3 });
+        const listed = (await http().get("/phenomena?status=draft").auth(admin, { type: "bearer" }).expect(200)).body as Schemas["PhenomenonList"];
+        expect(listed.items.find((item) => item.id === saved.id)).toMatchObject({ notifications });
+
+        const renamed = (await update(saved, definition({ name: "Renamed only" })).expect(200)).body as Phenomenon;
+        expect(renamed).toMatchObject({ name: "Renamed only", notifications, revision: 4 });
+
+        const withoutFloor = (await update(renamed, { ...definition(), notifications: { threshold: 0.1, windowMinutes: 60 } }).expect(200)).body as Phenomenon;
+        expect(withoutFloor.notifications).toEqual({ threshold: 0.1, windowMinutes: 60 });
+
+        const off = (await update(withoutFloor, { ...definition(), notifications: null }).expect(200)).body as Phenomenon;
+        expect(off).toMatchObject({ notifications: null, revision: 6 });
+        expect(await read(off)).toMatchObject({ notifications: null, revision: 6 });
+      });
+
+      it("refuses a window shorter than the refresh interval, pointing at whichever moved, changing nothing", async () => {
+        const saved = await notified();
+        const lowered = await update(saved, { ...definition(), notifications: { ...notifications, windowMinutes: 30 } }).expect(400);
+        expect(lowered.body).toMatchObject({ code: "notification_window_too_short", details: { path: "/notifications/windowMinutes" } });
+        const raised = await update(saved, { ...definition(), refreshIntervalMinutes: 360 }).expect(400);
+        expect(raised.body).toMatchObject({ code: "notification_window_too_short", details: { path: "/refreshIntervalMinutes" } });
+        expect(await read(saved)).toEqual(saved);
+      });
+
+      it("refuses a floor that is not a position of the color stops, pointing at whichever moved, changing nothing", async () => {
+        const saved = await notified();
+        const raised = await update(saved, { ...definition(), notifications: { ...notifications, floorStop: 3 } }).expect(400);
+        expect(raised.body).toMatchObject({ code: "invalid_notification_floor", details: { path: "/notifications/floorStop" } });
+        const reduced = await update(saved, { ...definition(), indexColorStops: [0, 10], notifications: { ...notifications, floorStop: 2 } }).expect(400);
+        expect(reduced.body).toMatchObject({ code: "invalid_notification_floor", details: { path: "/notifications/floorStop" } });
+        const cleared = await update(saved, { ...definition(), indexColorStops: null }).expect(400);
+        expect(cleared.body).toMatchObject({ code: "invalid_notification_floor", details: { path: "/indexColorStops" } });
+        const none = await update(await create(), { ...definition(), notifications }).expect(400);
+        expect(none.body).toMatchObject({ code: "invalid_notification_floor", details: { path: "/notifications/floorStop" } });
+        expect(await read(saved)).toEqual(saved);
+      });
+
+      it("refuses settings out of the contract's ranges, changing nothing", async () => {
+        const saved = await notified();
+        for (const refused of [
+          { ...notifications, threshold: 0 },
+          { ...notifications, windowMinutes: 4 },
+          { ...notifications, windowMinutes: 10081 },
+          { ...notifications, windowMinutes: 240.5 },
+          { ...notifications, floorStop: 7 },
+          { threshold: 1 },
+        ]) {
+          const response = await update(saved, { ...definition({ name: "Not saved" }), notifications: refused } as never).expect(400);
+          const body = response.body as { code: string; details: { errors: { path: string }[] } };
+          expect(body.code).toBe("invalid_request");
+          expect(body.details.errors.some((error) => error.path.startsWith("/body/notifications"))).toBe(true);
+        }
+        expect(await read(saved)).toEqual(saved);
+      });
     });
 
     it("refuses a change made against an older revision", async () => {

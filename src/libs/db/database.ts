@@ -68,8 +68,9 @@ export interface CategoryTable {
 
 /**
  * See database/migrations/20261115120000_create_phenomenon.ts,
- * 20261124120000_add_phenomenon_refresh_interval.ts, 20261202130000_create_category.ts and
- * 20261203120000_add_phenomenon_index_smoothing.ts.
+ * 20261124120000_add_phenomenon_refresh_interval.ts, 20261202130000_create_category.ts,
+ * 20261203120000_add_phenomenon_index_smoothing.ts and
+ * 20261208120000_add_phenomenon_notification_settings.ts.
  */
 export interface PhenomenonTable {
   id: ColumnType<number, never, never>;
@@ -90,6 +91,18 @@ export interface PhenomenonTable {
   index_rest_value: ColumnType<number | null, number | null | undefined, number | null | undefined>;
   /** NULL only for a draft, or a phenomenon saved before color stops existed. */
   index_color_stops: ColumnType<number[] | null, number[] | null | undefined, number[] | null | undefined>;
+  /** NULL, with notification_window_minutes: nobody is told that a region worsened. */
+  notification_threshold: ColumnType<number | null, number | null | undefined, number | null | undefined>;
+  /** NULL exactly when notification_threshold is. */
+  notification_window_minutes: ColumnType<number | null, number | null | undefined, number | null | undefined>;
+  /** NULL when there are no notifications, or when they have no floor. */
+  notification_floor_stop: ColumnType<number | null, number | null | undefined, number | null | undefined>;
+  /** JSON as the domain's FormalComplaint; the API checked it on the way in. See 20261210120000_add_phenomenon_formal_complaint.ts. */
+  formal_complaint: ColumnType<unknown, string | undefined, string | undefined>;
+  /** The revision of the last change that can change the map: any but one to the formal complaint alone. */
+  map_revision: ColumnType<number, number | undefined, number | undefined>;
+  /** When map_revision last moved. Where the index history starts, with the partition. */
+  map_changed_at: ColumnType<Date, never, Date | string | undefined>;
   created_at: ColumnType<Date, never, never>;
   updated_at: ColumnType<Date, never, Date | string>;
 }
