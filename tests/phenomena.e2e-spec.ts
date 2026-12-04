@@ -87,7 +87,12 @@ describe("phenomena", () => {
 
   const update = (
     phenomenon: Phenomenon,
-    body: Definition & { refreshIntervalMinutes?: number; indexSmoothing?: { halfLifeMinutes: number; restValue: number } | null; indexColorStops?: number[] | null },
+    body: Definition & {
+      refreshIntervalMinutes?: number;
+      indexSmoothing?: { halfLifeMinutes: number; restValue: number } | null;
+      indexColorStops?: number[] | null;
+      notifications?: Schemas["NotificationSettings"] | null;
+    },
     token = admin,
   ) =>
     http()
@@ -107,6 +112,11 @@ describe("phenomena", () => {
 
     it("starts with a refresh interval of 60 minutes and an index that is not smoothed", async () => {
       expect(await create()).toMatchObject({ refreshIntervalMinutes: 60, indexSmoothing: null });
+    });
+
+    it("starts without notifications, even when the body carries some", async () => {
+      const body = { ...definition(), notifications: { threshold: 1, windowMinutes: 60 } };
+      expect(await create(body as Definition)).toMatchObject({ notifications: null });
     });
 
     it("keeps a half-built function in a draft", async () => {
@@ -314,6 +324,75 @@ describe("phenomena", () => {
       const published = await publish(await create());
       const response = await update(published, { ...definition(), indexColorStops: null }).expect(400);
       expect(response.body).toMatchObject({ code: "phenomenon_without_index_color_stops", details: { path: "/indexColorStops" } });
+    });
+
+    describe("notifications", () => {
+      const notifications = { threshold: 2.5, windowMinutes: 240, floorStop: 1 };
+      /** A draft with three stops and notifications on, at revision 3. */
+      const notified = async () => {
+        const painted = await giveColorStops(app, admin, await create(), [0, 5, 10]);
+        return (await update(painted, { ...definition(), notifications }).expect(200)).body as Phenomenon;
+      };
+      const read = async (phenomenon: Phenomenon) =>
+        (await http().get(`/phenomena/${phenomenon.id}`).auth(admin, { type: "bearer" }).expect(200)).body as Phenomenon;
+
+      it("saves them, returns them on every read, keeps them when a change leaves them out, and turns them off on null", async () => {
+        const saved = await notified();
+        expect(saved).toMatchObject({ notifications, revision: 3 });
+        expect(await read(saved)).toMatchObject({ notifications, revision: 3 });
+        const listed = (await http().get("/phenomena?status=draft").auth(admin, { type: "bearer" }).expect(200)).body as Schemas["PhenomenonList"];
+        expect(listed.items.find((item) => item.id === saved.id)).toMatchObject({ notifications });
+
+        const renamed = (await update(saved, definition({ name: "Renamed only" })).expect(200)).body as Phenomenon;
+        expect(renamed).toMatchObject({ name: "Renamed only", notifications, revision: 4 });
+
+        const withoutFloor = (await update(renamed, { ...definition(), notifications: { threshold: 0.1, windowMinutes: 60 } }).expect(200)).body as Phenomenon;
+        expect(withoutFloor.notifications).toEqual({ threshold: 0.1, windowMinutes: 60 });
+
+        const off = (await update(withoutFloor, { ...definition(), notifications: null }).expect(200)).body as Phenomenon;
+        expect(off).toMatchObject({ notifications: null, revision: 6 });
+        expect(await read(off)).toMatchObject({ notifications: null, revision: 6 });
+      });
+
+      it("refuses a window shorter than the refresh interval, pointing at whichever moved, changing nothing", async () => {
+        const saved = await notified();
+        const lowered = await update(saved, { ...definition(), notifications: { ...notifications, windowMinutes: 30 } }).expect(400);
+        expect(lowered.body).toMatchObject({ code: "notification_window_too_short", details: { path: "/notifications/windowMinutes" } });
+        const raised = await update(saved, { ...definition(), refreshIntervalMinutes: 360 }).expect(400);
+        expect(raised.body).toMatchObject({ code: "notification_window_too_short", details: { path: "/refreshIntervalMinutes" } });
+        expect(await read(saved)).toEqual(saved);
+      });
+
+      it("refuses a floor that is not a position of the color stops, pointing at whichever moved, changing nothing", async () => {
+        const saved = await notified();
+        const raised = await update(saved, { ...definition(), notifications: { ...notifications, floorStop: 3 } }).expect(400);
+        expect(raised.body).toMatchObject({ code: "invalid_notification_floor", details: { path: "/notifications/floorStop" } });
+        const reduced = await update(saved, { ...definition(), indexColorStops: [0, 10], notifications: { ...notifications, floorStop: 2 } }).expect(400);
+        expect(reduced.body).toMatchObject({ code: "invalid_notification_floor", details: { path: "/notifications/floorStop" } });
+        const cleared = await update(saved, { ...definition(), indexColorStops: null }).expect(400);
+        expect(cleared.body).toMatchObject({ code: "invalid_notification_floor", details: { path: "/indexColorStops" } });
+        const none = await update(await create(), { ...definition(), notifications }).expect(400);
+        expect(none.body).toMatchObject({ code: "invalid_notification_floor", details: { path: "/notifications/floorStop" } });
+        expect(await read(saved)).toEqual(saved);
+      });
+
+      it("refuses settings out of the contract's ranges, changing nothing", async () => {
+        const saved = await notified();
+        for (const refused of [
+          { ...notifications, threshold: 0 },
+          { ...notifications, windowMinutes: 4 },
+          { ...notifications, windowMinutes: 10081 },
+          { ...notifications, windowMinutes: 240.5 },
+          { ...notifications, floorStop: 7 },
+          { threshold: 1 },
+        ]) {
+          const response = await update(saved, { ...definition({ name: "Not saved" }), notifications: refused } as never).expect(400);
+          const body = response.body as { code: string; details: { errors: { path: string }[] } };
+          expect(body.code).toBe("invalid_request");
+          expect(body.details.errors.some((error) => error.path.startsWith("/body/notifications"))).toBe(true);
+        }
+        expect(await read(saved)).toEqual(saved);
+      });
     });
 
     it("refuses a change made against an older revision", async () => {

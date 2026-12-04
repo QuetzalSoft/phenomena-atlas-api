@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { sql } from "kysely";
 import { TransactionManager } from "../../../libs/db/transaction-manager.js";
-import type { NewPhenomenon, Phenomenon } from "../domain/phenomenon.entity.js";
+import type { NewPhenomenon, NotificationSettings, Phenomenon } from "../domain/phenomenon.entity.js";
 import { phenomenonFromRow } from "../phenomenon.mapper.js";
 import type { PhenomenonRepositoryPort } from "./phenomenon.repository.port.js";
 
@@ -26,6 +26,7 @@ export class PhenomenonRepository implements PhenomenonRepositoryPort {
         index_half_life_minutes: phenomenon.indexSmoothing?.halfLifeMinutes ?? null,
         index_rest_value: phenomenon.indexSmoothing?.restValue ?? null,
         index_color_stops: phenomenon.indexColorStops,
+        ...notificationColumns(phenomenon.notifications),
       })
       .returning("id")
       .executeTakeFirstOrThrow();
@@ -52,6 +53,7 @@ export class PhenomenonRepository implements PhenomenonRepositoryPort {
         index_half_life_minutes: props.indexSmoothing?.halfLifeMinutes ?? null,
         index_rest_value: props.indexSmoothing?.restValue ?? null,
         index_color_stops: props.indexColorStops,
+        ...notificationColumns(props.notifications),
         revision: props.revision,
         updated_at: sql`now()`,
       })
@@ -76,4 +78,13 @@ export class PhenomenonRepository implements PhenomenonRepositoryPort {
   transaction<T>(work: () => Promise<T>): Promise<T> {
     return this.transactions.run(work);
   }
+}
+
+/** Notification settings as their columns: all three null when there are none. */
+function notificationColumns(notifications: NotificationSettings | null) {
+  return {
+    notification_threshold: notifications?.threshold ?? null,
+    notification_window_minutes: notifications?.windowMinutes ?? null,
+    notification_floor_stop: notifications?.floorStop ?? null,
+  };
 }

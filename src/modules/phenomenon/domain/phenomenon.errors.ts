@@ -155,6 +155,32 @@ export class PhenomenonWithoutIndexColorStopsError extends PhenomenonDefinitionE
   }
 }
 
+/**
+ * The notification window is shorter than the refresh interval, so there would be nothing to
+ * compare with. Points at whichever of the two the change moved: the interval when it kept
+ * the window, the window otherwise. ADR 0029.
+ */
+export class NotificationWindowTooShortError extends PhenomenonDefinitionError {
+  readonly code = "notification_window_too_short";
+
+  constructor(path: "/refreshIntervalMinutes" | "/notifications/windowMinutes") {
+    super("The notification window is shorter than the refresh interval.", { path });
+  }
+}
+
+/**
+ * The notification floor is not the position of one of the color stops, or there are none.
+ * Points at the stops when the change set new ones and kept the floor, at the floor otherwise.
+ * ADR 0029.
+ */
+export class InvalidNotificationFloorError extends PhenomenonDefinitionError {
+  readonly code = "invalid_notification_floor";
+
+  constructor(path: "/indexColorStops" | "/notifications/floorStop") {
+    super("The notification floor is not the position of one of the index color stops.", { path });
+  }
+}
+
 export class PhenomenonNotFoundError extends Error {
   readonly code = "phenomenon_not_found";
 
