@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Schemas } from "../src/libs/api/contract.js";
 import { signInAs } from "./support/accounts.js";
 import { startTestApp } from "./support/app.js";
-import { issueAccessToken, type TestUsername, testUserProfile } from "./support/keycloak.js";
+import { confirmEmail, issueAccessToken, type TestUsername, testUserProfile } from "./support/keycloak.js";
 
 // Each person here is used by this spec only: lena edits her own details, mike is edited by
 // an admin, nina is refused, oscar keeps using a token issued before his edit, quinn is an
@@ -61,9 +61,10 @@ describe("editing account details", () => {
 
       expect(response.body).toMatchObject({ username: "lena", role: "user", ...expectedAccount(details) });
       expect(await myAccount(token)).toMatchObject(expectedAccount(details));
+      // Nobody has verified the new address yet, and the realm wants it verified to sign in.
+      await expect(issueAccessToken({ username: "lena" })).rejects.toThrow("Account is not fully set up");
+      await confirmEmail("lena");
       expect(await keycloakClaims("lena")).toEqual(expectedAccount(details));
-      // Nobody has verified the new address yet.
-      expect(decodeJwt(await issueAccessToken({ username: "lena" })).email_verified).toBe(false);
       // Signing in again, with the details Keycloak now holds, shows the same account.
       expect(await myAccount(await issueAccessToken({ username: "lena" }))).toEqual(response.body);
     });
@@ -87,6 +88,7 @@ describe("editing account details", () => {
       const saved = expectedAccount({ ...details, email: "lena.mixed@tests.phenomena-atlas.local" });
       expect(response.body).toMatchObject(saved);
       expect(await myAccount(token)).toMatchObject(saved);
+      await confirmEmail("lena");
       expect(await keycloakClaims("lena")).toEqual(saved);
     });
 
@@ -174,6 +176,7 @@ describe("editing account details", () => {
 
       // The old token still carries the old details. The account must not go back to them.
       expect(await myAccount(oldToken)).toMatchObject(expectedAccount(details));
+      await confirmEmail("oscar");
       expect(await myAccount(await issueAccessToken({ username: "oscar" }))).toMatchObject(expectedAccount(details));
     });
   });
@@ -188,8 +191,9 @@ describe("editing account details", () => {
       const response = await editOf(admin, mike.id, details).expect(200);
 
       expect(response.body).toMatchObject({ id: mike.id, username: "mike", role: "user", ...expectedAccount(details) });
+      await expect(issueAccessToken({ username: "mike" })).rejects.toThrow("Account is not fully set up");
+      await confirmEmail("mike");
       expect(await keycloakClaims("mike")).toEqual(expectedAccount(details));
-      expect(decodeJwt(await issueAccessToken({ username: "mike" })).email_verified).toBe(false);
       // Mike's token predates the edit, so it does not undo it either.
       expect(await myAccount(oldToken)).toMatchObject(expectedAccount(details));
       expect(await myAccount(await issueAccessToken({ username: "mike" }))).toMatchObject(expectedAccount(details));

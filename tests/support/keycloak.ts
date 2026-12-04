@@ -49,7 +49,7 @@ export function testAuthEnv(): Record<string, string> {
  * People who exist only in the test Keycloak, so each spec can sign in as someone no other
  * spec touches. Their password is their username.
  */
-export const testUsernames = ["alice", "bob", "carol", "dave", "erin", "frank", "grace", "heidi", "ivan", "judy", "karl", "lena", "mike", "nina", "oscar", "olga", "quinn", "pete"] as const;
+export const testUsernames = ["alice", "bob", "carol", "dave", "erin", "frank", "grace", "heidi", "ivan", "judy", "karl", "lena", "mike", "nina", "oscar", "olga", "quinn", "pete", "rita", "sam", "tina", "uma", "vera"] as const;
 export type TestUsername = (typeof testUsernames)[number];
 
 /** The profile Keycloak holds for a test user, and so the one their tokens carry. */
@@ -75,4 +75,42 @@ export async function issueAccessToken({ clientId = testClientId, username = "de
   }
   const { access_token } = (await response.json()) as { access_token: string };
   return access_token;
+}
+
+/** A token for the service account the API edits accounts with, which tests use to set Keycloak up. */
+export async function issueAdminToken(): Promise<string> {
+  const { tokenUrl, clientId, clientSecret } = testKeycloakAdminOptions();
+  const response = await fetch(tokenUrl, {
+    method: "POST",
+    body: new URLSearchParams({ grant_type: "client_credentials", client_id: clientId, client_secret: clientSecret }),
+  });
+  if (!response.ok) {
+    throw new Error(`Keycloak refused the service account: ${response.status} ${await response.text()}`);
+  }
+  const { access_token } = (await response.json()) as { access_token: string };
+  return access_token;
+}
+
+/**
+ * Marks the person's email as verified, as following the link in Keycloak's verification mail
+ * does. The realm has `verifyEmail` on, so someone whose email changed cannot sign in until then.
+ * The web E2E follows the real link.
+ */
+export async function confirmEmail(username: TestUsername): Promise<void> {
+  const headers = { authorization: `Bearer ${await issueAdminToken()}`, "content-type": "application/json" };
+  const { adminUrl } = testKeycloakAdminOptions();
+  const found = await fetch(`${adminUrl}/users?exact=true&username=${encodeURIComponent(username)}`, { headers });
+  const [user] = (await found.json()) as Record<string, unknown>[];
+  if (!user) {
+    throw new Error(`Keycloak has no user ${username}.`);
+  }
+  // Keycloak's update replaces the user, so the whole representation goes back.
+  const saved = await fetch(`${adminUrl}/users/${String(user.id)}`, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({ ...user, emailVerified: true }),
+  });
+  if (!saved.ok) {
+    throw new Error(`Keycloak refused to verify ${username}'s email: ${saved.status} ${await saved.text()}`);
+  }
 }

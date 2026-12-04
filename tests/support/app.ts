@@ -3,6 +3,7 @@ import { inject } from "vitest";
 import { createApp } from "../../src/app.js";
 import { loadAppConfig } from "../../src/configs/app.config.js";
 import { testAuthEnv } from "./keycloak.js";
+import { testMailEnv } from "./mailpit.js";
 
 export const testWebOrigin = "http://localhost:3000";
 
@@ -20,6 +21,7 @@ export async function startTestApp(overrides: Record<string, string> = {}): Prom
       JOB_WORKERS: "false",
       DATABASE_URL: inject("databaseUrl"),
       ...testAuthEnv(),
+      ...testMailEnv(),
       ...overrides,
     }),
   );

@@ -5,7 +5,18 @@
   "loginWithEmailAllowed": true,
   "registrationAllowed": true,
   "resetPasswordAllowed": true,
-  "verifyEmail": false,
+  "verifyEmail": true,
+  "smtpServer": {
+    "host": "${SMTP_HOST:mailpit}",
+    "port": "${SMTP_PORT:1025}",
+    "ssl": "${SMTP_SSL:false}",
+    "starttls": "${SMTP_STARTTLS:false}",
+    "auth": "${SMTP_AUTH:false}",
+    "user": "${SMTP_USER:}",
+    "password": "${SMTP_PASSWORD:}",
+    "from": "${SMTP_FROM:no-reply@phenomena-atlas.local}",
+    "fromDisplayName": "${SMTP_FROM_NAME:Phenomena Atlas}"
+  },
   "clients": [
     {
       "clientId": "phenomena-atlas-web",
