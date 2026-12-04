@@ -90,27 +90,3 @@ export async function issueAdminToken(): Promise<string> {
   const { access_token } = (await response.json()) as { access_token: string };
   return access_token;
 }
-
-/**
- * Marks the person's email as verified, as following the link in Keycloak's verification mail
- * does. The realm has `verifyEmail` on, so someone whose email changed cannot sign in until then.
- * The web E2E follows the real link.
- */
-export async function confirmEmail(username: TestUsername): Promise<void> {
-  const headers = { authorization: `Bearer ${await issueAdminToken()}`, "content-type": "application/json" };
-  const { adminUrl } = testKeycloakAdminOptions();
-  const found = await fetch(`${adminUrl}/users?exact=true&username=${encodeURIComponent(username)}`, { headers });
-  const [user] = (await found.json()) as Record<string, unknown>[];
-  if (!user) {
-    throw new Error(`Keycloak has no user ${username}.`);
-  }
-  // Keycloak's update replaces the user, so the whole representation goes back.
-  const saved = await fetch(`${adminUrl}/users/${String(user.id)}`, {
-    method: "PUT",
-    headers,
-    body: JSON.stringify({ ...user, emailVerified: true }),
-  });
-  if (!saved.ok) {
-    throw new Error(`Keycloak refused to verify ${username}'s email: ${saved.status} ${await saved.text()}`);
-  }
-}

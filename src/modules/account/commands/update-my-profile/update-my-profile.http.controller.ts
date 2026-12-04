@@ -13,7 +13,7 @@ export class UpdateMyProfileHttpController {
 
   @Put("accounts/me/profile")
   async updateMyProfile(
-    @Body() body: Schemas["AccountProfile"],
+    @Body() body: Schemas["MyProfile"],
     @Req() request: AuthorizedRequest,
   ): Promise<Schemas["Account"]> {
     const result = await this.commandBus.execute(new UpdateMyProfileCommand(callerOf(request), profileEditOf(body)));

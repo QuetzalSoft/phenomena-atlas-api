@@ -14,7 +14,7 @@ const retries = { retryLimit: 5, retryDelay: 60, retryBackoff: true, retryDelayM
 /**
  * Where modules leave mail to be sent. A mail is a job, written in the transaction open in
  * the call chain, so it is sent only if the change that caused it commits, and a slow or
- * unreachable mail server never fails a request. See ADR 0019 in the system repository.
+ * unreachable mail server never fails a request. See ADR 0027 in the system repository.
  */
 @Injectable()
 export class Mailbox implements OnApplicationBootstrap {

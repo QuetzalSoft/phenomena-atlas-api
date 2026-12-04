@@ -18,11 +18,14 @@ export interface AccountProps {
   profileUpdatedAt?: Date;
 }
 
-/** What an owner or an admin can edit. */
+/**
+ * What an owner or an admin can edit. Without an email the current one stays: an owner
+ * changes theirs through the identity provider, which confirms the new address first.
+ */
 export interface ProfileEdit {
   firstName: string;
   lastName: string;
-  email: string;
+  email?: string;
 }
 
 /** A person known to the API, and the role that decides what they may do. */
@@ -65,7 +68,7 @@ export class Account {
     this.props.firstName = edit.firstName;
     this.props.lastName = edit.lastName;
     this.props.name = `${edit.firstName} ${edit.lastName}`;
-    this.props.email = edit.email;
+    this.props.email = edit.email ?? this.props.email;
     this.props.profileUpdatedAt = at;
   }
 

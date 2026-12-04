@@ -34,9 +34,11 @@ export class KeycloakIdentityProvider implements IdentityProviderPort {
         return this.unavailable(`reading the user answered ${current.status}`, current.status);
       }
       const user = (await current.json()) as Record<string, unknown>;
-      // Keycloak keeps a verified email verified when it changes. Nobody has verified the new
-      // address, so tokens must stop claiming it. Keycloak compares emails in lower case.
-      const emailChanged = typeof user.email !== "string" || user.email.toLowerCase() !== edit.email.toLowerCase();
+      // An admin's change of email is trusted, so the person signs in with it without a link
+      // (ADR 0028). Keycloak compares emails in lower case.
+      const email = edit.email ?? user.email;
+      const emailChanged =
+        edit.email !== undefined && (typeof user.email !== "string" || user.email.toLowerCase() !== edit.email.toLowerCase());
 
       const response = await fetch(userUrl, {
         method: "PUT",
@@ -45,8 +47,8 @@ export class KeycloakIdentityProvider implements IdentityProviderPort {
           ...user,
           firstName: edit.firstName,
           lastName: edit.lastName,
-          email: edit.email,
-          ...(emailChanged && { emailVerified: false }),
+          email,
+          ...(emailChanged && { emailVerified: true }),
         }),
         signal: AbortSignal.timeout(requestTimeoutMs),
       });
