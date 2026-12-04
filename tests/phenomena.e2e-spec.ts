@@ -87,7 +87,7 @@ describe("phenomena", () => {
 
   const update = (
     phenomenon: Phenomenon,
-    body: Definition & { refreshIntervalMinutes?: number; indexSmoothing?: { halfLifeMinutes: number; restValue: number } | null; indexColorStops?: number[] | null },
+    body: Definition & { refreshIntervalMinutes?: number; indexSmoothing?: { halfLifeMinutes: number; restValue: number } | null; indexColorStops?: number[] | null; indexLevels?: { name: string; recommendation: string; contacts: { label: string; channel: "phone" | "whatsapp"; number: string }[] }[] | null },
     token = admin,
   ) =>
     http()
@@ -295,6 +295,46 @@ describe("phenomena", () => {
 
       const cleared = await update(renamed, { ...definition(), indexColorStops: null }).expect(200);
       expect(cleared.body).toMatchObject({ indexColorStops: null, revision: 4 });
+    });
+
+    it("saves a level and a recommendation per color stop, keeps them when left out and clears them with null", async () => {
+      const created = await create();
+      expect(created.indexLevels).toBeNull();
+      const indexLevels = [
+        { name: "bajo", recommendation: "", contacts: [] },
+        { name: "medio", recommendation: "Mantente atenta.", contacts: [{ label: "Línea Mujer", channel: "whatsapp" as const, number: "+52 33 1234 5678" }] },
+        { name: "alto", recommendation: "Si necesitas ayuda, llama al 911", contacts: [{ label: "Emergencias", channel: "phone" as const, number: "911" }] },
+      ];
+      const leveled = (await update(created, { ...definition(), indexColorStops: [0, 5, 10], indexLevels }).expect(200)).body as Phenomenon;
+      expect(leveled).toMatchObject({ indexColorStops: [0, 5, 10], indexLevels, revision: 2 });
+
+      const renamed = (await update(leveled, definition({ name: "Renamed only" })).expect(200)).body as Phenomenon;
+      expect(renamed.indexLevels).toEqual(indexLevels);
+
+      const cleared = (await update(renamed, { ...definition(), indexLevels: null }).expect(200)).body as Phenomenon;
+      expect(cleared).toMatchObject({ indexColorStops: [0, 5, 10], indexLevels: null });
+    });
+
+    it("refuses levels that do not match the color stops, changing nothing", async () => {
+      const created = await create();
+      const level = { name: "alto", recommendation: "Llama al 911", contacts: [{ label: "Emergencias", channel: "phone" as const, number: "911" }] };
+      const withoutStops = await update(created, { ...definition(), indexLevels: [level, level] }).expect(400);
+      expect(withoutStops.body).toMatchObject({ code: "index_levels_mismatch", details: { path: "/indexLevels" } });
+
+      const leveled = (await update(created, { ...definition(), indexColorStops: [0, 10], indexLevels: [level, level] }).expect(200)).body as Phenomenon;
+      // Changing the number of stops without new levels would leave them out of step.
+      const restopped = await update(leveled, { ...definition(), indexColorStops: [0, 5, 10] }).expect(400);
+      expect(restopped.body).toMatchObject({ code: "index_levels_mismatch" });
+      const blank = await update(leveled, { ...definition(), indexLevels: [level, { name: "  ", recommendation: "", contacts: [] }] }).expect(400);
+      expect(blank.body).toMatchObject({ code: "invalid_request" });
+      const whatsapp = { ...level, contacts: [{ label: "SIAPATEL", channel: "whatsapp" as const, number: "33 5164 4440" }] };
+      const noCode = await update(leveled, { ...definition(), indexLevels: [level, whatsapp] }).expect(400);
+      expect(noCode.body).toMatchObject({ code: "whatsapp_number_without_country_code", details: { path: "/indexLevels/1/contacts/0/number" } });
+      const badNumber = await update(leveled, { ...definition(), indexLevels: [level, { ...level, contacts: [{ label: "Call", channel: "phone" as const, number: "call me" }] }] }).expect(400);
+      expect(badNumber.body).toMatchObject({ code: "invalid_request" });
+
+      const read = await http().get(`/phenomena/${created.id}`).auth(admin, { type: "bearer" }).expect(200);
+      expect(read.body).toEqual(leveled);
     });
 
     it("refuses index color stops that are not strictly monotonic, or fewer than 2 or more than 7, changing nothing", async () => {

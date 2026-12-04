@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Characteristic } from "./characteristic.js";
-import { Phenomenon, type PhenomenonDefinition, type PhenomenonStatus } from "./phenomenon.entity.js";
+import { Phenomenon, type PhenomenonDefinition, type PhenomenonStatus, type IndexLevel } from "./phenomenon.entity.js";
 import type { WeightingExpression } from "./weighting-expression.js";
 
 const victims: Characteristic = { type: "number", key: "victims", label: "Victims", required: true, retired: false, integer: true, minimum: 0 };
@@ -39,6 +39,7 @@ const saved = (
   overrides: Partial<PhenomenonDefinition> = {},
   categoryId: number | null = 7,
   indexColorStops: number[] | null = [0, 5, 10],
+  indexLevels: IndexLevel[] | null = null,
 ) =>
   Phenomenon.restore({
     id: 1,
@@ -47,6 +48,7 @@ const saved = (
     refreshIntervalMinutes: 120,
     indexSmoothing: { halfLifeMinutes: 90, restValue: 0 },
     indexColorStops,
+    indexLevels,
     categoryId,
     ...definition(overrides),
   });
@@ -338,5 +340,56 @@ describe("the index color stops of a phenomenon", () => {
     expect(codeOf(saved("draft", {}, 7, null).changeStatus("published", 3))).toBe("phenomenon_without_index_color_stops");
     expect(codeOf(saved("archived", {}, 7, null).changeStatus("published", 3))).toBe("phenomenon_without_index_color_stops");
     expect(codeOf(saved("published", {}, 7, null).changeStatus("archived", 3))).toBe("ok");
+  });
+});
+
+describe("the index levels of a phenomenon", () => {
+  const levels = (n: number): IndexLevel[] =>
+    ["bajo", "medio", "alto", "muy alto", "extremo", "crítico", "máximo"].slice(0, n).map((name) => ({ name, recommendation: `Llama (${name})`, contacts: [{ label: "Emergencias", channel: "phone" as const, number: "911" }] }));
+
+  it("start as none", () => {
+    expect(Phenomenon.checkNew(definition())._unsafeUnwrap()).toMatchObject({ indexLevels: null });
+  });
+
+  it("are set with as many as the color stops, kept when omitted and cleared with null", () => {
+    const phenomenon = saved("published");
+    expect(codeOf(phenomenon.redefine(definition(), 3, { indexLevels: levels(3) }))).toBe("ok");
+    expect(phenomenon.toProps().indexLevels).toEqual(levels(3));
+
+    expect(codeOf(phenomenon.redefine(definition(), 4))).toBe("ok");
+    expect(phenomenon.toProps().indexLevels).toEqual(levels(3));
+
+    expect(codeOf(phenomenon.redefine(definition(), 5, { indexLevels: null }))).toBe("ok");
+    expect(phenomenon.toProps().indexLevels).toBeNull();
+  });
+
+  it("are refused when there are more or fewer than color stops, or no stops", () => {
+    for (const [stops, count] of [
+      [[0, 5, 10], 2],
+      [[0, 5, 10], 4],
+    ] as const) {
+      expect(errorOf(saved("draft").redefine(definition(), 3, { indexColorStops: [...stops], indexLevels: levels(count) }))).toMatchObject({
+        code: "index_levels_mismatch",
+        details: { path: "/indexLevels" },
+      });
+    }
+    expect(codeOf(saved("draft").redefine(definition(), 3, { indexColorStops: null, indexLevels: levels(2) }))).toBe("index_levels_mismatch");
+  });
+
+  it("need a country code in every WhatsApp number, not in phone numbers", () => {
+    const withContact = (number: string): IndexLevel[] =>
+      levels(3).map((level, index) => (index === 2 ? { ...level, contacts: [...level.contacts, { label: "SIAPATEL", channel: "whatsapp", number }] } : level));
+    expect(errorOf(saved("published").redefine(definition(), 3, { indexLevels: withContact("33 5164 4440") }))).toMatchObject({
+      code: "whatsapp_number_without_country_code",
+      details: { path: "/indexLevels/2/contacts/1/number" },
+    });
+    expect(codeOf(saved("published").redefine(definition(), 3, { indexLevels: withContact("+52 33 5164 4440") }))).toBe("ok");
+  });
+
+  it("must follow a change in the number of stops", () => {
+    const phenomenon = saved("published", {}, 7, [0, 5, 10], levels(3));
+    expect(codeOf(phenomenon.redefine(definition(), 3, { indexColorStops: [0, 10] }))).toBe("index_levels_mismatch");
+    expect(phenomenon.toProps()).toMatchObject({ indexColorStops: [0, 5, 10], indexLevels: levels(3), revision: 3 });
+    expect(codeOf(phenomenon.redefine(definition(), 3, { indexColorStops: [0, 10], indexLevels: levels(2) }))).toBe("ok");
   });
 });

@@ -90,6 +90,11 @@ export interface PhenomenonTable {
   index_rest_value: ColumnType<number | null, number | null | undefined, number | null | undefined>;
   /** NULL only for a draft, or a phenomenon saved before color stops existed. */
   index_color_stops: ColumnType<number[] | null, number[] | null | undefined, number[] | null | undefined>;
+  /**
+   * One `{ name, recommendation }` per color stop, or NULL for none. See
+   * 20261207120000_add_phenomenon_index_levels.ts.
+   */
+  index_levels: ColumnType<unknown, string | null | undefined, string | null | undefined>;
   created_at: ColumnType<Date, never, never>;
   updated_at: ColumnType<Date, never, Date | string>;
 }

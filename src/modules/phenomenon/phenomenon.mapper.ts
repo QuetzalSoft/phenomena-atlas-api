@@ -2,7 +2,7 @@ import type { Selectable } from "kysely";
 import type { Schemas } from "../../libs/api/contract.js";
 import type { PhenomenonTable } from "../../libs/db/database.js";
 import type { Characteristic } from "./domain/characteristic.js";
-import { type IndexSmoothing, Phenomenon, type PhenomenonDefinition } from "./domain/phenomenon.entity.js";
+import { type IndexLevel, type IndexSmoothing, Phenomenon, type PhenomenonDefinition } from "./domain/phenomenon.entity.js";
 import type { WeightingExpression } from "./domain/weighting-expression.js";
 
 export type PhenomenonRow = Selectable<PhenomenonTable>;
@@ -91,6 +91,7 @@ export function phenomenonFromRow(row: PhenomenonRow): Phenomenon {
     categoryId: row.category_id,
     indexSmoothing: smoothingFromRow(row),
     indexColorStops: row.index_color_stops,
+    indexLevels: levelsFromRow(row),
     revision: row.revision,
   });
 }
@@ -110,11 +111,29 @@ export function phenomenonResponse(row: PhenomenonRow): Schemas["Phenomenon"] {
     refreshIntervalMinutes: row.refresh_interval_minutes,
     indexSmoothing: smoothingFromRow(row),
     indexColorStops: row.index_color_stops,
+    indexLevels: levelsFromRow(row),
     status: row.status,
     revision: row.revision,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
+}
+
+/** The levels stored in a row. Only ever written from checked domain levels. */
+function levelsFromRow(row: PhenomenonRow): IndexLevel[] | null {
+  return row.index_levels as IndexLevel[] | null;
+}
+
+/** Levels from a request, rebuilt field by field so that extra properties are not stored. */
+export function levelsFromRequest(levels: Schemas["IndexLevel"][] | null | undefined): IndexLevel[] | null | undefined {
+  return (
+    levels &&
+    levels.map((level) => ({
+      name: level.name.trim(),
+      recommendation: level.recommendation.trim(),
+      contacts: level.contacts.map((contact) => ({ label: contact.label.trim(), channel: contact.channel, number: contact.number })),
+    }))
+  );
 }
 
 /** The smoothing stored in a row, or null when it is not smoothed. Both columns are null or neither is. */
