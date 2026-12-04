@@ -21,6 +21,12 @@ export interface AppConfig {
   keycloakAdmin: KeycloakAdminOptions;
   /** The SMTP server mail goes through. Required, so a missing setting never loses mail silently. */
   mail: MailOptions;
+  /**
+   * The key the unsubscribe links of notification mails are signed with (ADR 0029). Required,
+   * so a missing setting never leaves those links unsigned. Changing it makes every link
+   * already sent useless.
+   */
+  unsubscribeTokenSecret: string;
 }
 
 export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -45,6 +51,7 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       clientSecret: required(env, "KEYCLOAK_ADMIN_CLIENT_SECRET"),
     },
     mail: loadMailOptions(env),
+    unsubscribeTokenSecret: required(env, "UNSUBSCRIBE_TOKEN_SECRET"),
   };
 }
 

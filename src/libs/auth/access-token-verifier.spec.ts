@@ -16,6 +16,7 @@ describe("AccessTokenVerifier", () => {
       firstName: "Dev",
       lastName: "User",
       email: "dev@phenomena-atlas.local",
+      emailVerified: true,
       issuedAt: new Date((decodeJwt(token).iat as number) * 1000),
     });
   });

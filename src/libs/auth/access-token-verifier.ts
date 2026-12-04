@@ -21,6 +21,11 @@ export interface Principal {
   lastName?: string;
   email?: string;
   /**
+   * Whether the identity provider has verified `email`, from the `email_verified` claim.
+   * Absent when the token lacks the claim, which counts as not verified.
+   */
+  emailVerified?: boolean;
+  /**
    * The language the token says the person was using, when it is one of the product's. It
    * only starts a new account: after that, the account's own language rules.
    */
@@ -91,6 +96,7 @@ export class AccessTokenVerifier {
         ...stringClaim("firstName", payload.given_name),
         ...stringClaim("lastName", payload.family_name),
         ...stringClaim("email", payload.email),
+        ...(typeof payload.email_verified === "boolean" && { emailVerified: payload.email_verified }),
         ...optionalLocale(payload.locale),
         ...(typeof payload.iat === "number" && { issuedAt: new Date(payload.iat * 1000) }),
       };

@@ -13,6 +13,7 @@ const required = {
   SMTP_HOST: "localhost",
   SMTP_PORT: "1025",
   SMTP_FROM: "no-reply@example.com",
+  UNSUBSCRIBE_TOKEN_SECRET: "secret",
 };
 
 describe("the mail settings", () => {
@@ -63,5 +64,18 @@ describe("the mail settings", () => {
   it("refuse a user without a password, and a password without a user", () => {
     expect(() => loadAppConfig({ ...required, SMTP_USER: "atlas@gmail.com" })).toThrow("set together");
     expect(() => loadAppConfig({ ...required, SMTP_PASSWORD: "app-password" })).toThrow("set together");
+  });
+});
+
+describe("the unsubscribe token secret", () => {
+  it("is read as it is", () => {
+    expect(loadAppConfig({ ...required, UNSUBSCRIBE_TOKEN_SECRET: "a-deployment-secret" }).unsubscribeTokenSecret).toBe("a-deployment-secret");
+  });
+
+  it("is required, with no default", () => {
+    expect(() => loadAppConfig({ ...required, UNSUBSCRIBE_TOKEN_SECRET: "" })).toThrow("UNSUBSCRIBE_TOKEN_SECRET is not set.");
+    const without: Record<string, string> = { ...required };
+    delete without.UNSUBSCRIBE_TOKEN_SECRET;
+    expect(() => loadAppConfig(without)).toThrow("UNSUBSCRIBE_TOKEN_SECRET is not set.");
   });
 });

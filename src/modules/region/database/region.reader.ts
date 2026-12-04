@@ -30,4 +30,26 @@ export class RegionReader {
       .where("s.valid_to", "is", null)
       .executeTakeFirst();
   }
+
+  /**
+   * Which of `ids` are regions of the current partition, in one query however many there are.
+   * Inside a transaction the partition stays as read until the transaction ends, as with
+   * findCurrentShared.
+   */
+  async findCurrentIdsShared(ids: readonly number[]): Promise<Set<number>> {
+    if (ids.length === 0) {
+      return new Set();
+    }
+    const db = this.transactions.connection;
+    await sql`SELECT pg_advisory_xact_lock_shared(${partitionLockKey})`.execute(db);
+    const rows = await db
+      .selectFrom("region as r")
+      .innerJoin("region_state as s", "s.region_id", "r.id")
+      .select("r.id")
+      .where("r.id", "=", sql<number>`ANY(${[...ids]}::integer[])`)
+      .where("r.retired_in", "is", null)
+      .where("s.valid_to", "is", null)
+      .execute();
+    return new Set(rows.map((row) => row.id));
+  }
 }
