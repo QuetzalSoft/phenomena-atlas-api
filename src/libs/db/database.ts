@@ -11,6 +11,8 @@ export interface Database {
   category: CategoryTable;
   incident_report: IncidentReportTable;
   municipality: MunicipalityTable;
+  notification_subscription: NotificationSubscriptionTable;
+  notification_subscription_region: NotificationSubscriptionRegionTable;
   partition_version: PartitionVersionTable;
   phenomenon: PhenomenonTable;
   phenomenon_index: PhenomenonIndexTable;
@@ -152,6 +154,25 @@ export interface IncidentReportTable {
   /** JSON as Record<string, number | boolean | string>; the API checked it on the way in. */
   characteristic_values: ColumnType<unknown, string, never>;
   created_at: ColumnType<Date, never, never>;
+}
+
+/** See database/migrations/20261211120000_create_notification_subscription.ts. */
+export interface NotificationSubscriptionTable {
+  id: ColumnType<number, never, never>;
+  account_id: string;
+  phenomenon_id: number;
+  /** False: the regions are the rows of notification_subscription_region. */
+  all_regions: boolean;
+  /** Signed with the id into the unsubscribe token; never changes. */
+  nonce: ColumnType<string, string, never>;
+  created_at: ColumnType<Date, never, never>;
+  updated_at: ColumnType<Date, never, Date | string>;
+}
+
+/** The chosen regions of a subscription that does not follow them all. */
+export interface NotificationSubscriptionRegionTable {
+  subscription_id: number;
+  region_id: number;
 }
 
 /** See database/migrations/20261111190000_create_account.ts. */
