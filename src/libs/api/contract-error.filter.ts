@@ -26,6 +26,12 @@ export class ContractErrorFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const response = host.switchToHttp().getResponse<Response>();
 
+    // The body parser refuses a body over its limit. Only a CSV file has a limit this low.
+    if (isTooLargeBody(exception)) {
+      this.send(response, 400, "The file is too large.", undefined, "file_too_large");
+      return;
+    }
+
     if (exception instanceof ValidatorHttpError && exception.status < 500) {
       // A 405 needs its Allow header, and conformance checks fail without it.
       if (exception.headers?.Allow) {
@@ -68,4 +74,8 @@ export class ContractErrorFilter implements ExceptionFilter {
     };
     response.status(status).json(body);
   }
+}
+
+function isTooLargeBody(exception: unknown): boolean {
+  return typeof exception === "object" && exception !== null && "type" in exception && exception.type === "entity.too.large";
 }
