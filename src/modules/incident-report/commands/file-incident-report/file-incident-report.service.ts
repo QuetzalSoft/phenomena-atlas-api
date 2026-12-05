@@ -7,10 +7,8 @@ import type { IncidentReportRepositoryPort } from "../../database/incident-repor
 import { checkIncidentReport } from "../../domain/incident-report.js";
 import { RegionNotFoundError } from "../../domain/incident-report.errors.js";
 import { INCIDENT_REPORT_REPOSITORY } from "../../incident-report.di-tokens.js";
+import { today } from "../../today.js";
 import { FileIncidentReportCommand, type FileIncidentReportError } from "./file-incident-report.command.js";
-
-/** Incident dates are days in the metropolitan area (ADR 0013). */
-const metropolitanTimeZone = "America/Mexico_City";
 
 @CommandHandler(FileIncidentReportCommand)
 export class FileIncidentReportService implements ICommandHandler<FileIncidentReportCommand> {
@@ -38,10 +36,4 @@ export class FileIncidentReportService implements ICommandHandler<FileIncidentRe
       return ok(await this.reports.insert({ ...draft, phenomenonId, authorAccountId }));
     });
   }
-}
-
-/** Today in the metropolitan area, as YYYY-MM-DD. */
-function today(): string {
-  // The Canadian English format is YYYY-MM-DD.
-  return new Intl.DateTimeFormat("en-CA", { timeZone: metropolitanTimeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 }

@@ -7,6 +7,7 @@ import * as OpenApiValidator from "express-openapi-validator";
 import { AppModule } from "./app.module.js";
 import type { AppConfig } from "./configs/app.config.js";
 import { contractSpecPath } from "./libs/api/contract.js";
+import { maxFileBytes } from "./modules/incident-report/domain/incident-report-csv.js";
 import { AccessTokenVerifier } from "./libs/auth/access-token-verifier.js";
 import { bearerAuth } from "./libs/auth/bearer-auth.js";
 import { ContractErrorFilter } from "./libs/api/contract-error.filter.js";
@@ -23,6 +24,9 @@ export async function createApp(config: AppConfig): Promise<NestExpressApplicati
   app.use(compression());
   // A save carries the full geometry of every region it changes, which can be large.
   app.use(express.json({ limit: "25mb" }));
+  // A bulk load of incident reports is a CSV file. The limit is twice the file limit so that a
+  // file just over it is refused by the load with its own code, not by the parser.
+  app.use(express.text({ type: "text/csv", limit: maxFileBytes * 2 }));
   app.use(
     OpenApiValidator.middleware({
       apiSpec: contractSpecPath,

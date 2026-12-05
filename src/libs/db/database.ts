@@ -10,6 +10,7 @@ export interface Database {
   account: AccountTable;
   category: CategoryTable;
   incident_report: IncidentReportTable;
+  incident_report_load: IncidentReportLoadTable;
   municipality: MunicipalityTable;
   notification_subscription: NotificationSubscriptionTable;
   notification_subscription_region: NotificationSubscriptionRegionTable;
@@ -153,6 +154,18 @@ export interface IncidentReportTable {
   description: string | null;
   /** JSON as Record<string, number | boolean | string>; the API checked it on the way in. */
   characteristic_values: ColumnType<unknown, string, never>;
+  /** The bulk load that stored the report; NULL for one filed on its own. */
+  load_id: ColumnType<number | null, number | null | undefined, never>;
+  created_at: ColumnType<Date, never, never>;
+}
+
+/** See database/migrations/20261212120000_create_incident_report_load.ts. */
+export interface IncidentReportLoadTable {
+  id: ColumnType<number, never, never>;
+  phenomenon_id: number;
+  account_id: string;
+  file_hash: string;
+  report_count: number;
   created_at: ColumnType<Date, never, never>;
 }
 
