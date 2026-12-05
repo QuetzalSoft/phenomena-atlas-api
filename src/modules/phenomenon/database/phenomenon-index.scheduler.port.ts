@@ -14,4 +14,10 @@ export interface PhenomenonIndexSchedulerPort {
    * stands for both.
    */
   recomputeNow(phenomenonId: number): Promise<void>;
+
+  /**
+   * Queues the rebuild of the phenomenon's index history that was asked for (ADR 0032). One
+   * already waiting for the same phenomenon stands for both.
+   */
+  rebuildHistoryNow(phenomenonId: number): Promise<void>;
 }

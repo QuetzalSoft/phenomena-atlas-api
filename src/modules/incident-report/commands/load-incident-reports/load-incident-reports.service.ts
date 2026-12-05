@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Inject } from "@nestjs/common";
 import { CommandHandler, type ICommandHandler } from "@nestjs/cqrs";
 import { err, ok, type Result } from "neverthrow";
-import { PhenomenonNotFoundError, PhenomenonReader } from "../../../phenomenon/phenomenon.public.js";
+import { PhenomenonIndexRebuildRequests, PhenomenonNotFoundError, PhenomenonReader } from "../../../phenomenon/phenomenon.public.js";
 import { RegionReader } from "../../../region/region.public.js";
 import type { IncidentReportRepositoryPort } from "../../database/incident-report.repository.port.js";
 import { maxProblems, readIncidentReportCsv } from "../../domain/incident-report-csv.js";
@@ -18,6 +18,7 @@ export class LoadIncidentReportsService implements ICommandHandler<LoadIncidentR
     @Inject(INCIDENT_REPORT_REPOSITORY) private readonly reports: IncidentReportRepositoryPort,
     private readonly phenomena: PhenomenonReader,
     private readonly regions: RegionReader,
+    private readonly rebuilds: PhenomenonIndexRebuildRequests,
   ) {}
 
   execute({ phenomenonId, accountId, file }: LoadIncidentReportsCommand): Promise<Result<IncidentReportLoadSummary, LoadIncidentReportsError>> {
@@ -54,6 +55,9 @@ export class LoadIncidentReportsService implements ICommandHandler<LoadIncidentR
       }
 
       const { id, createdAt } = await this.reports.insertLoad({ phenomenonId, accountId, fileHash, reports: rows.map(({ draft }) => draft) });
+      // Reports about the past change the history of the index, which is rebuilt from the earliest
+      // day of the file (ADR 0032). The day is a YYYY-MM-DD text, so the smallest sorts first.
+      await this.rebuilds.request(phenomenonId, rows.map(({ draft }) => draft.occurredOn).reduce((earliest, day) => (day < earliest ? day : earliest)));
       return ok({ id, phenomenonId, reportCount: rows.length, createdAt });
     });
   }

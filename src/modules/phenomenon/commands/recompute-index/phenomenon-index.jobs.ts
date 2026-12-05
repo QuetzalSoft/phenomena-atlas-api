@@ -4,7 +4,7 @@ import { JobQueue } from "../../../../libs/jobs/job-queue.js";
 import { partitionVersionSavedEvent } from "../../../region/region.public.js";
 import { indexHistoryTimeZone, PhenomenonIndexHistory } from "../../database/phenomenon-index-history.js";
 import type { PhenomenonIndexCalculatorPort } from "../../database/phenomenon-index.calculator.port.js";
-import { type PhenomenonIndexJob, phenomenonIndexQueue } from "../../database/phenomenon-index.scheduler.js";
+import { type PhenomenonIndexJob, phenomenonIndexQueue, phenomenonIndexRebuildQueue } from "../../database/phenomenon-index.scheduler.js";
 import type { PhenomenonIndexSchedulerPort } from "../../database/phenomenon-index.scheduler.port.js";
 import type { PhenomenonRepositoryPort } from "../../database/phenomenon.repository.port.js";
 import { planReconciliation } from "../../database/refresh-schedule.js";
@@ -49,6 +49,9 @@ export class PhenomenonIndexJobs implements OnApplicationBootstrap {
     await this.jobs.createQueue(phenomenonIndexFanOutQueue, { policy: "stately", ...retries });
     await this.jobs.subscribe(partitionVersionSavedEvent, phenomenonIndexFanOutQueue);
     await this.jobs.createQueue(phenomenonIndexHistoryQueue, { policy: "stately", ...retries });
+    // A rebuild is long: one at a time per phenomenon, and a request that arrives while one runs
+    // waits for it.
+    await this.jobs.createQueue(phenomenonIndexRebuildQueue, { policy: "stately", ...retries });
     if (!this.jobs.workers) {
       return;
     }
