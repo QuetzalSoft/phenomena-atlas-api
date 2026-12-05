@@ -10,7 +10,13 @@ import { refreshRule } from "./refresh-schedule.js";
  */
 export const phenomenonIndexQueue = "phenomenon-index";
 
-/** The data of a job in `phenomenonIndexQueue`. */
+/**
+ * The queue of index history rebuilds, one job per phenomenon at a time, keyed by its id like
+ * `phenomenonIndexQueue`. See ADR 0032 in the system repository.
+ */
+export const phenomenonIndexRebuildQueue = "phenomenon-index-rebuild";
+
+/** The data of a job in `phenomenonIndexQueue` or `phenomenonIndexRebuildQueue`. */
 export interface PhenomenonIndexJob {
   phenomenonId: number;
 }
@@ -35,6 +41,10 @@ export class PhenomenonIndexScheduler implements PhenomenonIndexSchedulerPort {
 
   async recomputeNow(phenomenonId: number): Promise<void> {
     await this.jobs.send(phenomenonIndexQueue, job(phenomenonId), { singletonKey: String(phenomenonId) });
+  }
+
+  async rebuildHistoryNow(phenomenonId: number): Promise<void> {
+    await this.jobs.send(phenomenonIndexRebuildQueue, job(phenomenonId), { singletonKey: String(phenomenonId) });
   }
 }
 

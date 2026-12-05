@@ -15,6 +15,7 @@ describe("reading a phenomenon's index", () => {
   let db: Kysely<Database>;
   let calculator: PhenomenonIndexCalculator;
   let admin: string;
+  let analyst: string;
   let user: string;
   const http = () => request(app.getHttpServer());
 
@@ -24,7 +25,11 @@ describe("reading a phenomenon's index", () => {
     calculator = new PhenomenonIndexCalculator(new TransactionManager(db));
     await seedPartition(db);
     app = await startTestApp({ DATABASE_URL: databaseUrl });
-    [admin, user] = [await signInAs("grace", "admin", databaseUrl), await signInAs("judy", "user", databaseUrl)];
+    [admin, analyst, user] = [
+      await signInAs("grace", "admin", databaseUrl),
+      await signInAs("bob", "analyst", databaseUrl),
+      await signInAs("judy", "user", databaseUrl),
+    ];
   });
 
   afterAll(async () => {
@@ -83,6 +88,37 @@ describe("reading a phenomenon's index", () => {
     for (const path of ["/phenomena/999999/index", "/phenomena/999999/index/history", "/phenomena/999999/index/history/1"]) {
       expect((await http().get(path).expect(404)).body).toMatchObject({ code: "phenomenon_not_found" });
     }
+  });
+
+  describe("its history rebuild", () => {
+    const rebuildOf = (id: number, token?: string) => {
+      const call = http().get(`/phenomena/${id}/index/history-rebuild`);
+      return token ? call.auth(token, { type: "bearer" }) : call;
+    };
+
+    it("is for analysts: it answers 401 without a token and 403 to a plain user", async () => {
+      const id = await insertPhenomenon(db, count);
+      await rebuildOf(id).expect(401);
+      await rebuildOf(id, user).expect(403);
+    });
+
+    it("says whether the history is up to date, or a rebuild waits or runs, and from which day", async () => {
+      const id = await insertPhenomenon(db, count);
+      expect((await rebuildOf(id, analyst).expect(200)).body).toEqual({ state: "up_to_date" });
+
+      await sql`INSERT INTO phenomenon_index_rebuild_request (phenomenon_id, from_date) VALUES (${id}, '2026-11-20')`.execute(db);
+      expect((await rebuildOf(id, analyst).expect(200)).body).toEqual({ state: "waiting", from: "2026-11-20" });
+
+      await sql`UPDATE phenomenon_index_rebuild_request SET started_at = now() WHERE phenomenon_id = ${id}`.execute(db);
+      expect((await rebuildOf(id, analyst).expect(200)).body).toEqual({ state: "running", from: "2026-11-20" });
+    });
+
+    it("hides a draft phenomenon from analysts and answers phenomenon_not_found for one that does not exist", async () => {
+      const draft = await insertPhenomenon(db, count, { status: "draft" });
+      expect((await rebuildOf(draft, analyst).expect(404)).body).toMatchObject({ code: "phenomenon_not_found" });
+      expect((await rebuildOf(draft, admin).expect(200)).body).toEqual({ state: "up_to_date" });
+      expect((await rebuildOf(999999, analyst).expect(404)).body).toMatchObject({ code: "phenomenon_not_found" });
+    });
   });
 
   describe("its history", () => {
