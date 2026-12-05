@@ -12,6 +12,7 @@ import { UpdatePhenomenonService } from "./commands/update-phenomenon/update-phe
 import { PhenomenonIndexCalculator } from "./database/phenomenon-index.calculator.js";
 import { PhenomenonIndexHistory } from "./database/phenomenon-index-history.js";
 import { PhenomenonIndexRebuildRequests } from "./database/phenomenon-index-rebuild.requests.js";
+import { PhenomenonIndexRebuilder } from "./database/phenomenon-index.rebuilder.js";
 import { PhenomenonIndexScheduler } from "./database/phenomenon-index.scheduler.js";
 import { PhenomenonReader } from "./database/phenomenon.reader.js";
 import { PhenomenonRepository } from "./database/phenomenon.repository.js";
@@ -47,6 +48,7 @@ import { ListPhenomenaQueryHandler } from "./queries/list-phenomena/list-phenome
     PhenomenonIndexJobs,
     PhenomenonIndexHistory,
     PhenomenonIndexRebuildRequests,
+    PhenomenonIndexRebuilder,
     ListPhenomenaQueryHandler,
     GetPhenomenonQueryHandler,
     GetPhenomenonIndexQueryHandler,
