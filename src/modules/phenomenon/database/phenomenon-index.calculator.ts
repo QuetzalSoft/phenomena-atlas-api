@@ -1,9 +1,10 @@
 import { Injectable } from "@nestjs/common";
-import { type RawBuilder, sql } from "kysely";
+import { sql } from "kysely";
 import { TransactionManager } from "../../../libs/db/transaction-manager.js";
 import type { Characteristic } from "../domain/characteristic.js";
 import type { WeightingExpression } from "../domain/weighting-expression.js";
 import type { IndexComputationOutcome, PhenomenonIndexCalculatorPort } from "./phenomenon-index.calculator.port.js";
+import { reportsReadByIds, valuesSql } from "./phenomenon-index.values.sql.js";
 import { weightingKey, weightingSql } from "./weighting-expression.sql.js";
 
 /**
@@ -146,7 +147,7 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
         .execute();
 
       const value = weightingSql(weightingFunction, characteristics, { report: "report", regionState: "current_region" });
-      const values = valuesSql(phenomenonId, value, { after: continued?.last_report_id ?? null, upTo: lastReportId });
+      const values = valuesSql(phenomenonId, value, reportsReadByIds({ after: continued?.last_report_id ?? null, upTo: lastReportId }));
 
       if (!continued || smoothing === undefined) {
         await this.db.deleteFrom("phenomenon_index").where("phenomenon_id", "=", phenomenonId).execute();
@@ -192,61 +193,4 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
       GROUP BY computation.phenomenon_id
     `.execute(this.db);
   }
-}
-
-/**
- * One row per region of the current partition, with the weighting function's value over the
- * phenomenon's reports whose id is greater than `after`, every one when it is null, and at most
- * `upTo`. A region without reports still gets its row.
- */
-function valuesSql(
-  phenomenonId: number,
-  value: RawBuilder<number | null>,
-  { after, upTo }: { after: number | null; upTo: number | null },
-): RawBuilder<{ region_id: number; value: number | null }> {
-  // With no report at all, nothing is read: count and sum are 0, the rest undefined.
-  const read = upTo === null ? sql`false` : sql`incident_report.id <= ${upTo}${after === null ? sql`` : sql` AND incident_report.id > ${after}`}`;
-  return sql`
-    WITH current_region AS (
-      SELECT region_id, population, geometry FROM region_state WHERE valid_to IS NULL
-    ),
-    -- Retired regions that hold reports of this phenomenon: each is mapped once, not once
-    -- per report.
-    retired_region AS (
-      SELECT DISTINCT incident_report.region_id
-      FROM incident_report
-      JOIN region ON region.id = incident_report.region_id
-      WHERE incident_report.phenomenon_id = ${phenomenonId} AND ${read} AND region.retired_in IS NOT NULL
-    ),
-    -- Each to the current region that overlaps most with its last shape; ties go to the
-    -- lowest id, so that the computation is reproducible. Some current region always
-    -- overlaps it: ADR 0011 keeps the partition covering the whole metropolitan area.
-    absorbed_by AS (
-      SELECT retired_region.region_id AS retired_id, absorber.region_id AS current_id
-      FROM retired_region
-      CROSS JOIN LATERAL (
-        SELECT geometry FROM region_state
-        WHERE region_state.region_id = retired_region.region_id
-        ORDER BY valid_from DESC
-        LIMIT 1
-      ) AS last_shape
-      CROSS JOIN LATERAL (
-        SELECT current_region.region_id FROM current_region
-        WHERE ST_Intersects(current_region.geometry, last_shape.geometry)
-        ORDER BY ST_Area(ST_Intersection(current_region.geometry, last_shape.geometry)) DESC, current_region.region_id
-        LIMIT 1
-      ) AS absorber
-    ),
-    report AS (
-      SELECT incident_report.id, coalesce(absorbed_by.current_id, incident_report.region_id) AS region_id,
-        incident_report.characteristic_values
-      FROM incident_report
-      LEFT JOIN absorbed_by ON absorbed_by.retired_id = incident_report.region_id
-      WHERE incident_report.phenomenon_id = ${phenomenonId} AND ${read}
-    )
-    SELECT current_region.region_id, ${value} AS value
-    FROM current_region
-    LEFT JOIN report ON report.region_id = current_region.region_id
-    GROUP BY current_region.region_id, current_region.population
-  `;
 }

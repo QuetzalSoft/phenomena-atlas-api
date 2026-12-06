@@ -3,8 +3,9 @@ import { TransactionManager } from "../../../../libs/db/transaction-manager.js";
 import { JobQueue } from "../../../../libs/jobs/job-queue.js";
 import { partitionVersionSavedEvent } from "../../../region/region.public.js";
 import { indexHistoryTimeZone, PhenomenonIndexHistory } from "../../database/phenomenon-index-history.js";
+import { PhenomenonIndexRebuilder } from "../../database/phenomenon-index.rebuilder.js";
 import type { PhenomenonIndexCalculatorPort } from "../../database/phenomenon-index.calculator.port.js";
-import { type PhenomenonIndexJob, phenomenonIndexQueue } from "../../database/phenomenon-index.scheduler.js";
+import { type PhenomenonIndexJob, phenomenonIndexQueue, phenomenonIndexRebuildQueue } from "../../database/phenomenon-index.scheduler.js";
 import type { PhenomenonIndexSchedulerPort } from "../../database/phenomenon-index.scheduler.port.js";
 import type { PhenomenonRepositoryPort } from "../../database/phenomenon.repository.port.js";
 import { planReconciliation } from "../../database/refresh-schedule.js";
@@ -41,6 +42,7 @@ export class PhenomenonIndexJobs implements OnApplicationBootstrap {
     @Inject(PHENOMENON_INDEX_SCHEDULER) private readonly scheduler: PhenomenonIndexSchedulerPort,
     @Inject(PHENOMENON_REPOSITORY) private readonly phenomena: PhenomenonRepositoryPort,
     private readonly history: PhenomenonIndexHistory,
+    private readonly rebuilder: PhenomenonIndexRebuilder,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -49,12 +51,17 @@ export class PhenomenonIndexJobs implements OnApplicationBootstrap {
     await this.jobs.createQueue(phenomenonIndexFanOutQueue, { policy: "stately", ...retries });
     await this.jobs.subscribe(partitionVersionSavedEvent, phenomenonIndexFanOutQueue);
     await this.jobs.createQueue(phenomenonIndexHistoryQueue, { policy: "stately", ...retries });
+    // A rebuild is long: one at a time per phenomenon, and a request that arrives while one runs
+    // waits for it.
+    // Up to an hour: a year of steps over many reports takes longer than pg-boss's default.
+    await this.jobs.createQueue(phenomenonIndexRebuildQueue, { policy: "stately", expireInSeconds: 3600, ...retries });
     if (!this.jobs.workers) {
       return;
     }
     // Past midnight in the metropolitan area, so that the day before is complete.
     await this.jobs.schedule(phenomenonIndexHistoryQueue, "30 3 * * *", {}, { tz: indexHistoryTimeZone });
     await this.jobs.work<PhenomenonIndexJob>(phenomenonIndexQueue, ({ data }) => this.recompute(data.phenomenonId));
+    await this.jobs.work<PhenomenonIndexJob>(phenomenonIndexRebuildQueue, ({ data }) => this.rebuild(data.phenomenonId));
     await this.jobs.work(phenomenonIndexFanOutQueue, () => this.recomputeAllPublished());
     await this.jobs.work(phenomenonIndexHistoryQueue, () => this.thinHistory());
     await this.reconcile();
@@ -66,6 +73,16 @@ export class PhenomenonIndexJobs implements OnApplicationBootstrap {
       await this.calculator.recompute(phenomenonId);
     } catch (error) {
       this.logger.error(`Computing the index of phenomenon ${phenomenonId} failed: ${error instanceof Error ? error.message : String(error)}`);
+      throw error;
+    }
+  }
+
+  /** One job: a failure is logged and thrown, so the job fails and is retried; the request stays. */
+  async rebuild(phenomenonId: number): Promise<void> {
+    try {
+      await this.rebuilder.rebuild(phenomenonId);
+    } catch (error) {
+      this.logger.error(`Rebuilding the index history of phenomenon ${phenomenonId} failed: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
     }
   }

@@ -18,6 +18,7 @@ export interface Database {
   phenomenon: PhenomenonTable;
   phenomenon_index: PhenomenonIndexTable;
   phenomenon_index_computation: PhenomenonIndexComputationTable;
+  phenomenon_index_rebuild_request: PhenomenonIndexRebuildRequestTable;
   phenomenon_index_snapshot: PhenomenonIndexSnapshotTable;
   region: RegionTable;
   region_state: RegionStateTable;
@@ -138,6 +139,21 @@ export interface PhenomenonIndexSnapshotTable {
   region_ids: number[];
   /** NULL where the region had no index. */
   index_values: (number | null)[];
+  /** True for one a rebuild of the history wrote (ADR 0032), false for one computed live. */
+  rebuilt: ColumnType<boolean, boolean | undefined, boolean>;
+}
+
+/**
+ * A rebuild of a phenomenon's index history that waits or runs. See
+ * database/migrations/20261213120000_create_phenomenon_index_rebuild_request.ts.
+ */
+export interface PhenomenonIndexRebuildRequestTable {
+  phenomenon_id: number;
+  /** The first day it covers. `pg` turns a date into a JavaScript Date, so read it as `from_date::text`. */
+  from_date: ColumnType<never, string, string>;
+  requested_at: ColumnType<Date, never, Date | string>;
+  /** NULL while it waits. */
+  started_at: ColumnType<Date | null, never, Date | string | null>;
 }
 
 /** See database/migrations/20261116120000_create_incident_report.ts. */

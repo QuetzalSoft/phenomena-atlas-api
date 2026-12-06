@@ -10,6 +10,7 @@ import { phenomenonIndexFanOutQueue, phenomenonIndexHistoryQueue, PhenomenonInde
 import { UpdatePhenomenonCommand } from "../src/modules/phenomenon/commands/update-phenomenon/update-phenomenon.command.js";
 import { UpdatePhenomenonService } from "../src/modules/phenomenon/commands/update-phenomenon/update-phenomenon.service.js";
 import { PhenomenonIndexHistory } from "../src/modules/phenomenon/database/phenomenon-index-history.js";
+import { PhenomenonIndexRebuilder } from "../src/modules/phenomenon/database/phenomenon-index.rebuilder.js";
 import { PhenomenonIndexCalculator } from "../src/modules/phenomenon/database/phenomenon-index.calculator.js";
 import { PhenomenonIndexScheduler, phenomenonIndexQueue } from "../src/modules/phenomenon/database/phenomenon-index.scheduler.js";
 import { PhenomenonRepository } from "../src/modules/phenomenon/database/phenomenon.repository.js";
@@ -34,7 +35,7 @@ async function isolated(name: string, { workers }: { workers: boolean }) {
   const repository = new PhenomenonRepository(transactions);
   const calculator = new PhenomenonIndexCalculator(transactions);
   const scheduler = new PhenomenonIndexScheduler(queue);
-  const indexJobs = new PhenomenonIndexJobs(queue, transactions, calculator, scheduler, repository, new PhenomenonIndexHistory(transactions));
+  const indexJobs = new PhenomenonIndexJobs(queue, transactions, calculator, scheduler, repository, new PhenomenonIndexHistory(transactions), new PhenomenonIndexRebuilder(transactions, scheduler));
   await indexJobs.onApplicationBootstrap();
   return {
     db,
