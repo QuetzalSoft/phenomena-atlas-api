@@ -4,4 +4,5 @@ export { type PhenomenonSummary, PhenomenonReader } from "./database/phenomenon.
 export type { ChoiceOption, Characteristic, CharacteristicType } from "./domain/characteristic.js";
 export type { PhenomenonStatus } from "./domain/phenomenon.entity.js";
 export { PhenomenonNotFoundError } from "./domain/phenomenon.errors.js";
+export { type IndexSnapshotSaved, indexSnapshotSavedEvent } from "./phenomenon.events.js";
 export { PhenomenonModule } from "./phenomenon.module.js";

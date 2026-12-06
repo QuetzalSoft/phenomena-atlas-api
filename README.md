@@ -90,6 +90,23 @@ value in `.env.example` is for development only; a deployment sets its own:
 Changing it makes the link of every mail already sent useless; those people
 sign in to unsubscribe. If you already have a local `.env`, add it.
 
+### Notification mails
+
+When a computation of a phenomenon's index finds regions worse than they were
+within the phenomenon's window, the accounts that follow them get one mail
+listing them (ADR 0029). Two pg-boss jobs do it, outside the computation: the
+queue `index-alert-check` records which regions worsened, and
+`notification-delivery` mails them. Three optional settings:
+
+- `NOTIFICATIONS_ENABLED`: `false` turns off both jobs. On by default.
+- `NOTIFICATIONS_DAILY_MAIL_LIMIT`: at most this many notification mails a day,
+  counted in America/Mexico_City. 300 by default, because Gmail sends about
+  500 a day for the whole account (ADR 0027) and that leaves about 200 for
+  account mail. Past it, the rest of the day's notifications are not sent; the
+  log says how many accounts were left out.
+- `WEB_BASE_URL`: where the web is, for the links in the mail. The first
+  `WEB_ORIGIN` by default.
+
 The API never sends mail inside a request. A use case posts it to the `Mailbox`
 (`src/libs/mail/`), which queues it as a job in the pg-boss queue `mail`, in the
 same transaction as the change; a worker sends it and retries a failure. Today
