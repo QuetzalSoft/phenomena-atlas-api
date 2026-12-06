@@ -185,6 +185,7 @@ export class PhenomenonIndexRebuilder {
               region_ids: snapshot.regionIds,
               index_values: snapshot.values,
               rebuilt: true,
+              weighting_key: basis.key,
             })),
           )
           .execute();

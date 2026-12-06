@@ -12,6 +12,8 @@ export interface Database {
   incident_report: IncidentReportTable;
   incident_report_load: IncidentReportLoadTable;
   municipality: MunicipalityTable;
+  notification_delivery: NotificationDeliveryTable;
+  notification_delivery_region: NotificationDeliveryRegionTable;
   notification_subscription: NotificationSubscriptionTable;
   notification_subscription_region: NotificationSubscriptionRegionTable;
   partition_version: PartitionVersionTable;
@@ -20,8 +22,11 @@ export interface Database {
   phenomenon_index_computation: PhenomenonIndexComputationTable;
   phenomenon_index_rebuild_request: PhenomenonIndexRebuildRequestTable;
   phenomenon_index_snapshot: PhenomenonIndexSnapshotTable;
+  region_alert_state: RegionAlertStateTable;
   region: RegionTable;
   region_state: RegionStateTable;
+  snapshot_alert: SnapshotAlertTable;
+  snapshot_alert_check: SnapshotAlertCheckTable;
 }
 
 /**
@@ -141,6 +146,58 @@ export interface PhenomenonIndexSnapshotTable {
   index_values: (number | null)[];
   /** True for one a rebuild of the history wrote (ADR 0032), false for one computed live. */
   rebuilt: ColumnType<boolean, boolean | undefined, boolean>;
+  /** What the computation used (ADR 0029). NULL in snapshots saved before, which are never a baseline. */
+  weighting_key: ColumnType<string | null, string | null | undefined, never>;
+}
+
+/**
+ * The per-region state the glossary calls an index alert: the value and time a region was last
+ * notified at, and what they were computed under. See
+ * database/migrations/20261216120000_create_index_alerts.ts.
+ */
+export interface RegionAlertStateTable {
+  phenomenon_id: number;
+  region_id: number;
+  partition_version: number;
+  weighting_key: string;
+  notified_value: number;
+  notified_at: Date;
+}
+
+/** A snapshot whose alerts were detected, whether there were any. */
+export interface SnapshotAlertCheckTable {
+  snapshot_id: number;
+  phenomenon_id: number;
+  computed_at: Date;
+  checked_at: ColumnType<Date, never, never>;
+}
+
+/** One region found worse in one snapshot, with its baseline. */
+export interface SnapshotAlertTable {
+  snapshot_id: number;
+  region_id: number;
+  previous_value: number;
+  new_value: number;
+}
+
+/** One mail to one account about one snapshot; history once `sent_at` is set. */
+export interface NotificationDeliveryTable {
+  id: ColumnType<number, never, never>;
+  account_id: string;
+  phenomenon_id: number;
+  snapshot_id: number;
+  computed_at: Date;
+  reserved_at: ColumnType<Date, never, never>;
+  sent_at: ColumnType<Date | null, never, Date | string>;
+}
+
+/** A region a mail listed, at its position, the worst first. */
+export interface NotificationDeliveryRegionTable {
+  delivery_id: number;
+  position: number;
+  region_id: number;
+  previous_value: number;
+  new_value: number;
 }
 
 /**

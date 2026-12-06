@@ -18,7 +18,7 @@ export class AppModule {
   static forRoot(config: AppConfig): DynamicModule {
     return {
       module: AppModule,
-      imports: [CqrsModule.forRoot(), DatabaseModule.forRoot({ url: config.databaseUrl }), JobsModule.forRoot({ url: config.databaseUrl, workers: config.jobWorkers }), IdentityModule.forRoot(config.keycloakAdmin), MailModule.forRoot(config.mail), HealthModule, AccountModule, RegionModule, CategoryModule, PhenomenonModule, IncidentReportModule, NotificationModule.forRoot({ unsubscribeTokenSecret: config.unsubscribeTokenSecret })],
+      imports: [CqrsModule.forRoot(), DatabaseModule.forRoot({ url: config.databaseUrl }), JobsModule.forRoot({ url: config.databaseUrl, workers: config.jobWorkers }), IdentityModule.forRoot(config.keycloakAdmin), MailModule.forRoot(config.mail), HealthModule, AccountModule, RegionModule, CategoryModule, PhenomenonModule, IncidentReportModule, NotificationModule.forRoot({ unsubscribeTokenSecret: config.unsubscribeTokenSecret, ...config.notifications })],
     };
   }
 }

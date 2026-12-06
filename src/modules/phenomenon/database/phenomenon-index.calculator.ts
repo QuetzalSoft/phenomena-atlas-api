@@ -1,8 +1,10 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 import { sql } from "kysely";
 import { TransactionManager } from "../../../libs/db/transaction-manager.js";
+import { JobQueue } from "../../../libs/jobs/job-queue.js";
 import type { Characteristic } from "../domain/characteristic.js";
 import type { WeightingExpression } from "../domain/weighting-expression.js";
+import { type IndexSnapshotSaved, indexSnapshotSavedEvent } from "../phenomenon.events.js";
 import type { IndexComputationOutcome, PhenomenonIndexCalculatorPort } from "./phenomenon-index.calculator.port.js";
 import { reportsReadByIds, valuesSql } from "./phenomenon-index.values.sql.js";
 import { weightingKey, weightingSql } from "./weighting-expression.sql.js";
@@ -24,7 +26,11 @@ export const phenomenonIndexLockSpace = 4_203_312;
  */
 @Injectable()
 export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort {
-  constructor(private readonly transactions: TransactionManager) {}
+  constructor(
+    private readonly transactions: TransactionManager,
+    /** Where a saved snapshot is announced, for notifications (ADR 0029). Without it, nothing is. */
+    @Optional() private readonly jobs?: JobQueue,
+  ) {}
 
   private get db() {
     return this.transactions.connection;
@@ -179,18 +185,24 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
     });
   }
 
-  /** Copies the computation just written, values included, into the index history (ADR 0023). */
+  /**
+   * Copies the computation just written, values included, into the index history (ADR 0023),
+   * and announces it in the same transaction, so that its notifications are checked (ADR 0029).
+   */
   private async saveSnapshot(phenomenonId: number): Promise<void> {
-    await sql`
-      INSERT INTO phenomenon_index_snapshot (phenomenon_id, computed_at, phenomenon_revision, partition_version, region_ids, index_values)
+    const { rows } = await sql<{ id: number }>`
+      INSERT INTO phenomenon_index_snapshot (phenomenon_id, computed_at, phenomenon_revision, partition_version, weighting_key, region_ids, index_values)
       SELECT
-        computation.phenomenon_id, computation.computed_at, computation.phenomenon_revision, computation.partition_version,
+        computation.phenomenon_id, computation.computed_at, computation.phenomenon_revision, computation.partition_version, computation.weighting_key,
         coalesce(array_agg(phenomenon_index.region_id ORDER BY phenomenon_index.region_id) FILTER (WHERE phenomenon_index.region_id IS NOT NULL), '{}'),
         coalesce(array_agg(phenomenon_index.value ORDER BY phenomenon_index.region_id) FILTER (WHERE phenomenon_index.region_id IS NOT NULL), '{}')
       FROM phenomenon_index_computation AS computation
       LEFT JOIN phenomenon_index ON phenomenon_index.phenomenon_id = computation.phenomenon_id
       WHERE computation.phenomenon_id = ${phenomenonId}
       GROUP BY computation.phenomenon_id
+      RETURNING id
     `.execute(this.db);
+    const saved: IndexSnapshotSaved = { phenomenonId, snapshotId: (rows[0] as { id: number }).id };
+    await this.jobs?.publish(indexSnapshotSavedEvent, saved);
   }
 }

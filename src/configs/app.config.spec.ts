@@ -79,3 +79,24 @@ describe("the unsubscribe token secret", () => {
     expect(() => loadAppConfig(without)).toThrow("UNSUBSCRIBE_TOKEN_SECRET is not set.");
   });
 });
+
+describe("the notification settings", () => {
+  it("default to on, 300 mails a day and the first web origin, so nothing new is needed to start", () => {
+    expect(loadAppConfig({ ...required, WEB_ORIGIN: "https://atlas.example/, https://other.example" }).notifications).toEqual({
+      enabled: true,
+      dailyMailLimit: 300,
+      webBaseUrl: "https://atlas.example",
+    });
+  });
+
+  it("are read as they are", () => {
+    const env = { ...required, NOTIFICATIONS_ENABLED: "false", NOTIFICATIONS_DAILY_MAIL_LIMIT: "0", WEB_BASE_URL: "https://web.example/" };
+    expect(loadAppConfig(env).notifications).toEqual({ enabled: false, dailyMailLimit: 0, webBaseUrl: "https://web.example" });
+  });
+
+  it("refuse a limit that is not a whole number of mails, and a web address that is not a URL", () => {
+    expect(() => loadAppConfig({ ...required, NOTIFICATIONS_DAILY_MAIL_LIMIT: "2.5" })).toThrow("NOTIFICATIONS_DAILY_MAIL_LIMIT is not a whole number of mails.");
+    expect(() => loadAppConfig({ ...required, NOTIFICATIONS_DAILY_MAIL_LIMIT: "-1" })).toThrow("NOTIFICATIONS_DAILY_MAIL_LIMIT is not a whole number of mails.");
+    expect(() => loadAppConfig({ ...required, WEB_BASE_URL: "atlas" })).toThrow("WEB_BASE_URL is not a URL.");
+  });
+});
