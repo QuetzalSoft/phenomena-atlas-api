@@ -37,6 +37,19 @@ interface Basis extends Definition {
   startedAt: Date;
   /** The greatest report id at that moment; NULL when there were no reports. */
   lastReportId: number | null;
+  /**
+   * The snapshot a smoothed replay goes on from: the last one before `fromDate`, when it was
+   * made under the current revision, partition version and weighting key. Without it, the
+   * replay starts from nothing.
+   */
+  base: Step | undefined;
+}
+
+/** The index after a step: its instant, and the value of each region. */
+interface Step {
+  instant: Date;
+  regionIds: number[];
+  values: (number | null)[];
 }
 
 interface Snapshot {
@@ -47,8 +60,8 @@ interface Snapshot {
 
 interface Replay {
   snapshots: Snapshot[];
-  /** The index after the last step, and when; none when there was no step. */
-  last: { instant: Date; values: (number | null)[] } | undefined;
+  /** The index after the last step, or the base when there was no step; none when there was neither. */
+  last: Step | undefined;
 }
 
 /** Rows a statement inserts at once, so that its parameters stay far from the driver's limit. */
@@ -112,8 +125,9 @@ export class PhenomenonIndexRebuilder {
       }
       const startedAt = await this.clock();
       const lastReportId = await this.lastReportId(phenomenonId);
+      const base = definition.smoothing ? await this.readBase(phenomenonId, definition, request.from_date) : undefined;
       await sql`UPDATE phenomenon_index_rebuild_request SET started_at = ${startedAt} WHERE phenomenon_id = ${phenomenonId}`.execute(this.db);
-      return { ...definition, fromDate: request.from_date, startedAt, lastReportId };
+      return { ...definition, fromDate: request.from_date, startedAt, lastReportId, base };
     });
   }
 
@@ -127,16 +141,21 @@ export class PhenomenonIndexRebuilder {
       wholeDays: indexHistoryWholeDays,
     });
     const snapshots: Snapshot[] = [];
-    let last: Replay["last"];
+    // A smoothed index goes on from the step before it; its first step, from the base or from nothing.
+    let last: Replay["last"] = basis.base;
     for (const instant of steps) {
       const computed = await this.valuesOf(phenomenonId, basis, this.readUpTo(basis.lastReportId, instant, basis.smoothing ? last?.instant : undefined));
-      // A smoothed index goes on from the step before it; its first step starts from nothing.
       const values =
         basis.smoothing && last
-          ? blendValues(last.values, computed.values, keptShare(instant.getTime() - last.instant.getTime(), basis.smoothing.halfLifeMinutes), basis.smoothing.restValue)
+          ? blendValues(
+              valuesIn(last, computed.regionIds),
+              computed.values,
+              keptShare(instant.getTime() - last.instant.getTime(), basis.smoothing.halfLifeMinutes),
+              basis.smoothing.restValue,
+            )
           : computed.values;
       snapshots.push({ computedAt: instant, regionIds: computed.regionIds, values });
-      last = { instant, values };
+      last = { instant, regionIds: computed.regionIds, values };
     }
     return { snapshots, last };
   }
@@ -164,14 +183,21 @@ export class PhenomenonIndexRebuilder {
       const computed = await this.valuesOf(phenomenonId, basis, this.readSince(basis, replay, lastReportId));
       const values =
         basis.smoothing && replay.last
-          ? blendValues(replay.last.values, computed.values, keptShare(now.getTime() - replay.last.instant.getTime(), basis.smoothing.halfLifeMinutes), basis.smoothing.restValue)
+          ? blendValues(
+              valuesIn(replay.last, computed.regionIds),
+              computed.values,
+              keptShare(now.getTime() - replay.last.instant.getTime(), basis.smoothing.halfLifeMinutes),
+              basis.smoothing.restValue,
+            )
           : computed.values;
       const snapshots = [...replay.snapshots, { computedAt: now, regionIds: computed.regionIds, values }];
 
+      // From the first step on: the snapshot that closes the day before still holds, since no
+      // report of the load counts before the end of its first day.
       await this.db
         .deleteFrom("phenomenon_index_snapshot")
         .where("phenomenon_id", "=", phenomenonId)
-        .where("computed_at", ">=", startOfDay(basis.fromDate, indexHistoryTimeZone))
+        .where("computed_at", ">=", (snapshots[0] as Snapshot).computedAt)
         .execute();
       for (let start = 0; start < snapshots.length; start += insertChunk) {
         await this.db
@@ -254,6 +280,34 @@ export class PhenomenonIndexRebuilder {
     return lastReportId;
   }
 
+  /**
+   * The last snapshot before `fromDate` starts, when it was made under `definition`: none of the
+   * reports loaded since counts before the end of `fromDate`, so it still holds. None when
+   * `fromDate` is the limit one year back, since reports older than that may have been loaded,
+   * which count in the first step and which the snapshot never counted.
+   */
+  private async readBase(phenomenonId: number, definition: Definition, fromDate: string): Promise<Step | undefined> {
+    const { rows } = await sql<{ computed_at: Date; phenomenon_revision: number; partition_version: number; weighting_key: string | null; region_ids: number[]; index_values: (number | null)[] }>`
+      SELECT computed_at, phenomenon_revision, partition_version, weighting_key, region_ids, index_values
+      FROM phenomenon_index_snapshot
+      WHERE phenomenon_id = ${phenomenonId}
+        AND computed_at <= ${startOfDay(fromDate, indexHistoryTimeZone).toISOString()}::timestamptz
+        AND ${fromDate}::date > ((now() AT TIME ZONE ${indexHistoryTimeZone})::date - interval '1 year')::date
+      ORDER BY computed_at DESC
+      LIMIT 1
+    `.execute(this.db);
+    const snapshot = rows[0];
+    if (
+      snapshot === undefined ||
+      snapshot.phenomenon_revision !== definition.revision ||
+      snapshot.partition_version !== definition.partitionVersion ||
+      snapshot.weighting_key !== definition.key
+    ) {
+      return undefined;
+    }
+    return { instant: snapshot.computed_at, regionIds: snapshot.region_ids, values: snapshot.index_values };
+  }
+
   /** The published phenomenon's definition and the current partition version; undefined when either is missing. */
   private async readDefinition(phenomenonId: number): Promise<Definition | undefined> {
     const phenomenon = await this.db
@@ -333,4 +387,13 @@ export class PhenomenonIndexRebuilder {
     `.execute(this.db);
     return { regionIds: rows.map((row) => row.region_id), values: rows.map((row) => row.value) };
   }
+}
+
+/** The values of `step` in the order of `regionIds`; a region it has no value for has none. */
+function valuesIn(step: Step, regionIds: readonly number[]): (number | null)[] {
+  if (step.regionIds.length === regionIds.length && step.regionIds.every((id, index) => id === regionIds[index])) {
+    return step.values;
+  }
+  const byRegion = new Map(step.regionIds.map((id, index) => [id, step.values[index] ?? null]));
+  return regionIds.map((id) => byRegion.get(id) ?? null);
 }
