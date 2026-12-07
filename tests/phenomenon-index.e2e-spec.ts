@@ -352,6 +352,31 @@ describe("computing a phenomenon's index", () => {
       expect((await smoothedIndexOf(once))[1]).toBe(0.0625);
     });
 
+    it("catches up after more half-lives than a double can halve, keeping nothing of the previous index", async () => {
+      const id = await phenomenon(count, { indexSmoothing: { halfLifeMinutes: 5, restValue: 0 } });
+      await file(id, [[1, {}]]);
+      await calculator.recompute(id);
+
+      // Five days are 1440 half-lives of 5 minutes: 0.5 to that power is below the smallest double.
+      await elapse(db, id, 5 * 24 * 60);
+      expect(await calculator.recompute(id)).toBe("computed");
+      expect(await indexOf(id)).toEqual({ 1: 0, 2: 0, 3: 0, 4: 0 });
+    });
+
+    it("goes on from a previous index that decayed almost to nothing, towards the rest value", async () => {
+      const id = await phenomenon(of("mean", "victims"), { indexSmoothing: { halfLifeMinutes: 5, restValue: 2 } });
+      await file(id, [[1, { victims: 4 }]]);
+      await calculator.recompute(id);
+      // What an index left without reports for days decays to, as found in a real database.
+      await db.updateTable("phenomenon_index").set({ value: 8e-323 }).where("phenomenon_id", "=", id).where("region_id", "=", 1).execute();
+
+      // A day is 288 half-lives: the share kept times that value is below the smallest double.
+      await elapse(db, id, 24 * 60);
+      expect(await calculator.recompute(id)).toBe("computed");
+      // Region 1 has no new report, so it reaches the rest value; the others never had a value.
+      expect(await indexOf(id)).toEqual({ 1: 2, 2: null, 3: null, 4: null });
+    });
+
     it("drifts towards the rest value where the new value is undefined, and takes the new one where the previous one was", async () => {
       const id = await phenomenon(of("mean", "victims"), { indexSmoothing: { halfLifeMinutes: 60, restValue: 2 } });
       await file(id, [[1, { victims: 4 }]]);

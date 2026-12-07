@@ -1,5 +1,5 @@
 import { Injectable, Optional } from "@nestjs/common";
-import { sql } from "kysely";
+import { type RawBuilder, sql } from "kysely";
 import { TransactionManager } from "../../../libs/db/transaction-manager.js";
 import { JobQueue } from "../../../libs/jobs/job-queue.js";
 import type { Characteristic } from "../domain/characteristic.js";
@@ -168,7 +168,9 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
 
       // The share of the previous index each region keeps: half per half-life since the
       // previous computation, measured with the database's clock, as computed_at is.
-      const kept = sql<number>`power(0.5::double precision, greatest(0, extract(epoch FROM now() - ${continued.computed_at}::timestamptz)) / ${smoothing.halfLifeMinutes * 60}::double precision)`;
+      // Past 1000 half-lives nothing is kept: power() refuses to go below the smallest double.
+      const halfLives = sql<number>`greatest(0, extract(epoch FROM now() - ${continued.computed_at}::timestamptz)) / ${smoothing.halfLifeMinutes * 60}::double precision`;
+      const kept = sql<number>`CASE WHEN ${halfLives} > 1000 THEN 0 ELSE power(0.5::double precision, ${halfLives}) END`;
       // The partition version is the previous computation's, so every current region already
       // has a row. An undefined new value is taken as the rest value; a region with no
       // previous value takes the new one, and one with neither stays without index.
@@ -176,7 +178,8 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
         UPDATE phenomenon_index
         SET value = CASE
           WHEN phenomenon_index.value IS NULL THEN computed.value
-          ELSE (1 - kept.share) * coalesce(computed.value, ${smoothing.restValue}::double precision) + kept.share * phenomenon_index.value
+          ELSE ${product(sql`1 - kept.share`, sql`coalesce(computed.value, ${smoothing.restValue}::double precision)`)}
+            + ${product(sql`kept.share`, sql`phenomenon_index.value`)}
         END
         FROM (${values}) AS computed, (SELECT ${kept} AS share) AS kept
         WHERE phenomenon_index.phenomenon_id = ${phenomenonId} AND phenomenon_index.region_id = computed.region_id
@@ -206,4 +209,13 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
     const saved: IndexSnapshotSaved = { phenomenonId, snapshotId: (rows[0] as { id: number }).id };
     await this.jobs?.publish(indexSnapshotSavedEvent, saved);
   }
+}
+
+/**
+ * a times b, as 0 where that is below the smallest normal double (about 2.2e-308). PostgreSQL
+ * refuses a product it would round to 0 with "value out of range: underflow", and the share of
+ * an index kept after many half-lives times a value that already decayed gets there.
+ */
+function product(a: RawBuilder<unknown>, b: RawBuilder<unknown>): RawBuilder<number> {
+  return sql<number>`(CASE WHEN (${a}) = 0 OR (${b}) = 0 OR ln(abs(${a})) + ln(abs(${b})) < -708 THEN 0 ELSE (${a}) * (${b}) END)`;
 }
