@@ -7,6 +7,9 @@ import { testMailEnv } from "./mailpit.js";
 
 export const testWebOrigin = "http://localhost:3000";
 
+/** The key the test application signs unsubscribe links with, so that a spec can build them too. */
+export const testUnsubscribeTokenSecret = "test-only-unsubscribe-token-secret";
+
 /**
  * The application as main.ts builds it, against the test database and Keycloak, with responses
  * validated and no job workers, so that what a spec queues stays queued for it to check.
@@ -22,6 +25,7 @@ export async function startTestApp(overrides: Record<string, string> = {}): Prom
       DATABASE_URL: inject("databaseUrl"),
       ...testAuthEnv(),
       ...testMailEnv(),
+      UNSUBSCRIBE_TOKEN_SECRET: testUnsubscribeTokenSecret,
       ...overrides,
     }),
   );

@@ -21,15 +21,39 @@ export interface AppConfig {
   keycloakAdmin: KeycloakAdminOptions;
   /** The SMTP server mail goes through. Required, so a missing setting never loses mail silently. */
   mail: MailOptions;
+  /**
+   * The key the unsubscribe links of notification mails are signed with (ADR 0029). Required,
+   * so a missing setting never leaves those links unsigned. Changing it makes every link
+   * already sent useless.
+   */
+  unsubscribeTokenSecret: string;
+  /** Mailing subscribers when an index worsens (ADR 0029). Every setting optional. */
+  notifications: NotificationOptions;
 }
 
+export interface NotificationOptions {
+  /** Whether index worsenings are checked and mailed. On unless NOTIFICATIONS_ENABLED is "false". */
+  enabled: boolean;
+  /** How many notification mails a day, in the metropolitan area, at most. 300 unless set. */
+  dailyMailLimit: number;
+  /** Where the web is, for the links in the mail. The first web origin unless WEB_BASE_URL is set. */
+  webBaseUrl: string;
+}
+
+/**
+ * 300 notification mails a day: Gmail sends about 500 a day for the whole account (ADR 0027),
+ * which leaves about 200 for account mail.
+ */
+export const defaultDailyNotificationMailLimit = 300;
+
 export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const webOrigins = (env.WEB_ORIGIN ?? "http://localhost:3000")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
   return {
     port: Number(env.PORT ?? 8000),
-    webOrigins: (env.WEB_ORIGIN ?? "http://localhost:3000")
-      .split(",")
-      .map((origin) => origin.trim())
-      .filter(Boolean),
+    webOrigins,
     validateResponses: env.VALIDATE_RESPONSES === "true",
     databaseUrl: loadDatabaseUrl(env),
     jobWorkers: env.JOB_WORKERS !== "false",
@@ -45,7 +69,21 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       clientSecret: required(env, "KEYCLOAK_ADMIN_CLIENT_SECRET"),
     },
     mail: loadMailOptions(env),
+    unsubscribeTokenSecret: required(env, "UNSUBSCRIBE_TOKEN_SECRET"),
+    notifications: loadNotificationOptions(env, webOrigins),
   };
+}
+
+function loadNotificationOptions(env: NodeJS.ProcessEnv, webOrigins: string[]): NotificationOptions {
+  const limit = env.NOTIFICATIONS_DAILY_MAIL_LIMIT ? Number(env.NOTIFICATIONS_DAILY_MAIL_LIMIT) : defaultDailyNotificationMailLimit;
+  if (!Number.isInteger(limit) || limit < 0) {
+    throw new Error("NOTIFICATIONS_DAILY_MAIL_LIMIT is not a whole number of mails.");
+  }
+  const webBaseUrl = (env.WEB_BASE_URL || webOrigins[0] || "http://localhost:3000").replace(/\/+$/, "");
+  if (!URL.canParse(webBaseUrl)) {
+    throw new Error("WEB_BASE_URL is not a URL.");
+  }
+  return { enabled: env.NOTIFICATIONS_ENABLED !== "false", dailyMailLimit: limit, webBaseUrl };
 }
 
 /** The same SMTP_* variables Keycloak's realm reads, so one set configures both. */

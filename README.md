@@ -74,6 +74,39 @@ only, so `SMTP_FROM` is its address.
 Keycloak also needs `SMTP_AUTH=true` when a user and password are set. The API
 does not start without `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM`.
 
+### Unsubscribe links
+
+Every notification mail carries a link that deletes its subscription without
+signing in. The link holds the subscription's id and a signature over it, made
+with a key only the API has, so nothing stored in the database is enough to
+forge one. See `docs/adr/0029-index-worsening-notifications.md` in the root
+repository.
+
+The key is `UNSUBSCRIBE_TOKEN_SECRET`. The API does not start without it. The
+value in `.env.example` is for development only; a deployment sets its own:
+
+    openssl rand -base64 32
+
+Changing it makes the link of every mail already sent useless; those people
+sign in to unsubscribe. If you already have a local `.env`, add it.
+
+### Notification mails
+
+When a computation of a phenomenon's index finds regions worse than they were
+within the phenomenon's window, the accounts that follow them get one mail
+listing them (ADR 0029). Two pg-boss jobs do it, outside the computation: the
+queue `index-alert-check` records which regions worsened, and
+`notification-delivery` mails them. Three optional settings:
+
+- `NOTIFICATIONS_ENABLED`: `false` turns off both jobs. On by default.
+- `NOTIFICATIONS_DAILY_MAIL_LIMIT`: at most this many notification mails a day,
+  counted in America/Mexico_City. 300 by default, because Gmail sends about
+  500 a day for the whole account (ADR 0027) and that leaves about 200 for
+  account mail. Past it, the rest of the day's notifications are not sent; the
+  log says how many accounts were left out.
+- `WEB_BASE_URL`: where the web is, for the links in the mail. The first
+  `WEB_ORIGIN` by default.
+
 The API never sends mail inside a request. A use case posts it to the `Mailbox`
 (`src/libs/mail/`), which queues it as a job in the pg-boss queue `mail`, in the
 same transaction as the change; a worker sends it and retries a failure. Today

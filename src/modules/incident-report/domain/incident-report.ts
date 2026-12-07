@@ -45,11 +45,24 @@ export function checkIncidentReport(
   if (phenomenon.status !== "published") {
     return err(new PhenomenonNotAcceptingReportsError());
   }
+  return checkReportContent(draft, phenomenon.characteristics, today);
+}
+
+/**
+ * What a report says, without asking whether its phenomenon accepts reports: the incident is
+ * not in the future and the values match the characteristics. A bulk load checks each row with
+ * this, after checking the phenomenon once (ADR 0031).
+ */
+export function checkReportContent(
+  draft: IncidentReportDraft,
+  characteristics: readonly Characteristic[],
+  today: string,
+): Result<void, IncidentReportRejectedError> {
   // Both are YYYY-MM-DD, so comparing the text compares the dates.
   if (draft.occurredOn > today) {
     return err(new OccurredInFutureError());
   }
-  return checkReportValues(phenomenon.characteristics, draft.values);
+  return checkReportValues(characteristics, draft.values);
 }
 
 /**
@@ -129,7 +142,7 @@ function checkValue(characteristic: Characteristic, value: CharacteristicValue, 
   }
 }
 
-function isCalendarDate(value: string): boolean {
+export function isCalendarDate(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) {
     return false;

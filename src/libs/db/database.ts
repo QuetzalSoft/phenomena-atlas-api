@@ -10,14 +10,23 @@ export interface Database {
   account: AccountTable;
   category: CategoryTable;
   incident_report: IncidentReportTable;
+  incident_report_load: IncidentReportLoadTable;
   municipality: MunicipalityTable;
+  notification_delivery: NotificationDeliveryTable;
+  notification_delivery_region: NotificationDeliveryRegionTable;
+  notification_subscription: NotificationSubscriptionTable;
+  notification_subscription_region: NotificationSubscriptionRegionTable;
   partition_version: PartitionVersionTable;
   phenomenon: PhenomenonTable;
   phenomenon_index: PhenomenonIndexTable;
   phenomenon_index_computation: PhenomenonIndexComputationTable;
+  phenomenon_index_rebuild_request: PhenomenonIndexRebuildRequestTable;
   phenomenon_index_snapshot: PhenomenonIndexSnapshotTable;
+  region_alert_state: RegionAlertStateTable;
   region: RegionTable;
   region_state: RegionStateTable;
+  snapshot_alert: SnapshotAlertTable;
+  snapshot_alert_check: SnapshotAlertCheckTable;
 }
 
 /**
@@ -97,7 +106,7 @@ export interface PhenomenonTable {
   notification_window_minutes: ColumnType<number | null, number | null | undefined, number | null | undefined>;
   /** NULL when there are no notifications, or when they have no floor. */
   notification_floor_stop: ColumnType<number | null, number | null | undefined, number | null | undefined>;
-  /** JSON as the domain's FormalComplaint; the API checked it on the way in. See 20261210120000_add_phenomenon_formal_complaint.ts. */
+  /** JSON as the domain's FormalComplaint; the API checked it on the way in. See 20261217120000_add_phenomenon_formal_complaint.ts. */
   formal_complaint: ColumnType<unknown, string | undefined, string | undefined>;
   /** The revision of the last change that can change the map: any but one to the formal complaint alone. */
   map_revision: ColumnType<number, number | undefined, number | undefined>;
@@ -141,6 +150,73 @@ export interface PhenomenonIndexSnapshotTable {
   region_ids: number[];
   /** NULL where the region had no index. */
   index_values: (number | null)[];
+  /** True for one a rebuild of the history wrote (ADR 0032), false for one computed live. */
+  rebuilt: ColumnType<boolean, boolean | undefined, boolean>;
+  /** What the computation used (ADR 0029). NULL in snapshots saved before, which are never a baseline. */
+  weighting_key: ColumnType<string | null, string | null | undefined, never>;
+}
+
+/**
+ * The per-region state the glossary calls an index alert: the value and time a region was last
+ * notified at, and what they were computed under. See
+ * database/migrations/20261216120000_create_index_alerts.ts.
+ */
+export interface RegionAlertStateTable {
+  phenomenon_id: number;
+  region_id: number;
+  partition_version: number;
+  weighting_key: string;
+  notified_value: number;
+  notified_at: Date;
+}
+
+/** A snapshot whose alerts were detected, whether there were any. */
+export interface SnapshotAlertCheckTable {
+  snapshot_id: number;
+  phenomenon_id: number;
+  computed_at: Date;
+  checked_at: ColumnType<Date, never, never>;
+}
+
+/** One region found worse in one snapshot, with its baseline. */
+export interface SnapshotAlertTable {
+  snapshot_id: number;
+  region_id: number;
+  previous_value: number;
+  new_value: number;
+}
+
+/** One mail to one account about one snapshot; history once `sent_at` is set. */
+export interface NotificationDeliveryTable {
+  id: ColumnType<number, never, never>;
+  account_id: string;
+  phenomenon_id: number;
+  snapshot_id: number;
+  computed_at: Date;
+  reserved_at: ColumnType<Date, never, never>;
+  sent_at: ColumnType<Date | null, never, Date | string>;
+}
+
+/** A region a mail listed, at its position, the worst first. */
+export interface NotificationDeliveryRegionTable {
+  delivery_id: number;
+  position: number;
+  region_id: number;
+  previous_value: number;
+  new_value: number;
+}
+
+/**
+ * A rebuild of a phenomenon's index history that waits or runs. See
+ * database/migrations/20261213120000_create_phenomenon_index_rebuild_request.ts.
+ */
+export interface PhenomenonIndexRebuildRequestTable {
+  phenomenon_id: number;
+  /** The first day it covers. `pg` turns a date into a JavaScript Date, so read it as `from_date::text`. */
+  from_date: ColumnType<never, string, string>;
+  requested_at: ColumnType<Date, never, Date | string>;
+  /** NULL while it waits. */
+  started_at: ColumnType<Date | null, never, Date | string | null>;
 }
 
 /** See database/migrations/20261116120000_create_incident_report.ts. */
@@ -157,7 +233,38 @@ export interface IncidentReportTable {
   description: string | null;
   /** JSON as Record<string, number | boolean | string>; the API checked it on the way in. */
   characteristic_values: ColumnType<unknown, string, never>;
+  /** The bulk load that stored the report; NULL for one filed on its own. */
+  load_id: ColumnType<number | null, number | null | undefined, never>;
   created_at: ColumnType<Date, never, never>;
+}
+
+/** See database/migrations/20261212120000_create_incident_report_load.ts. */
+export interface IncidentReportLoadTable {
+  id: ColumnType<number, never, never>;
+  phenomenon_id: number;
+  account_id: string;
+  file_hash: string;
+  report_count: number;
+  created_at: ColumnType<Date, never, never>;
+}
+
+/** See database/migrations/20261211120000_create_notification_subscription.ts. */
+export interface NotificationSubscriptionTable {
+  id: ColumnType<number, never, never>;
+  account_id: string;
+  phenomenon_id: number;
+  /** False: the regions are the rows of notification_subscription_region. */
+  all_regions: boolean;
+  /** Signed with the id into the unsubscribe token; never changes. */
+  nonce: ColumnType<string, string, never>;
+  created_at: ColumnType<Date, never, never>;
+  updated_at: ColumnType<Date, never, Date | string>;
+}
+
+/** The chosen regions of a subscription that does not follow them all. */
+export interface NotificationSubscriptionRegionTable {
+  subscription_id: number;
+  region_id: number;
 }
 
 /** See database/migrations/20261111190000_create_account.ts. */
