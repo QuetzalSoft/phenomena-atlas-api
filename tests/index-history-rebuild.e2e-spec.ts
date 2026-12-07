@@ -194,6 +194,79 @@ describe("rebuilding the index history after a bulk load", () => {
       expect((await indexOf(db, id))[1]).toBeCloseTo(snapshots.at(-1)?.index_values[0] as number, 6);
       expect((await computationOf(db, id))?.last_report_id).not.toBeNull();
     }, 60_000);
+
+    /** The daily snapshots, before the last 7 days, as day-end instant and values. */
+    const dailyOf = async (phenomenonId: number) => {
+      const cutoff = startOfDay(await daysAgo(7), timeZone);
+      return (await snapshotsOf(phenomenonId)).filter((snapshot) => snapshot.computed_at < cutoff).map((snapshot) => [snapshot.computed_at.getTime(), snapshot.index_values] as const);
+    };
+
+    it("rebuilds file by file the same history as all the files at once, with no day missing", async () => {
+      const smoothing = { indexSmoothing: { halfLifeMinutes: 1440, restValue: 0 } };
+      const first: [number, string][] = [[1, await daysAgo(20)], [1, await daysAgo(20)], [1, await daysAgo(20)], [2, await daysAgo(18)]];
+      const second: [number, string][] = [[1, await daysAgo(12)], [2, await daysAgo(12)], [2, await daysAgo(10)]];
+
+      const byFile = await computed(smoothing);
+      await requests.request(byFile, await load(byFile, first));
+      await rebuilder.rebuild(byFile);
+      await requests.request(byFile, await load(byFile, second));
+      await rebuilder.rebuild(byFile);
+
+      // Both loads before the rebuild runs: one rebuild from the earliest day.
+      const atOnce = await computed(smoothing);
+      await requests.request(atOnce, await load(atOnce, first));
+      await requests.request(atOnce, await load(atOnce, second));
+      await rebuilder.rebuild(atOnce);
+
+      const expected = await dailyOf(atOnce);
+      const actual = await dailyOf(byFile);
+      expect(actual.map(([at]) => at)).toEqual(expected.map(([at]) => at));
+      actual.forEach(([, values], step) => values.forEach((value, region) => expect(value).toBeCloseTo(expected[step]?.[1][region] as number, 9)));
+      // One snapshot at the end of every day, from the first file's day to the last 7 days.
+      const days = actual.map(([at]) => at);
+      expect(days.every((at, index) => index === 0 || Math.round((at - (days[index - 1] as number)) / 3_600_000) <= 25)).toBe(true);
+    }, 120_000);
+
+    it("starts from nothing at the limit one year back, so that a report older than it still counts", async () => {
+      const id = await computed({ indexSmoothing: { halfLifeMinutes: 1440, restValue: 0 } });
+      // A history that already reaches further back than a year, under the current stamps.
+      const computation = await computationOf(db, id);
+      await db
+        .insertInto("phenomenon_index_snapshot")
+        .values({
+          phenomenon_id: id,
+          computed_at: startOfDay(await daysAgo(400), timeZone),
+          phenomenon_revision: computation?.phenomenon_revision as number,
+          partition_version: computation?.partition_version as number,
+          weighting_key: computation?.weighting_key ?? null,
+          region_ids: [1, 2, 3, 4],
+          index_values: [0, 0, 0, 0],
+        })
+        .execute();
+
+      await requests.request(id, await load(id, [[1, await daysAgo(500)]]));
+      await rebuilder.rebuild(id);
+
+      const limit = startOfDay(await daysAgo(364), timeZone);
+      const first = (await snapshotsOf(id)).find((snapshot) => snapshot.computed_at.getTime() === limit.getTime());
+      expect(first?.index_values).toEqual([1, 0, 0, 0]);
+    }, 180_000);
+
+    it("starts from nothing again when the history before the date was made under another revision", async () => {
+      const id = await computed({ indexSmoothing: { halfLifeMinutes: 1440, restValue: 0 } });
+      await requests.request(id, await load(id, [[1, await daysAgo(20)], [1, await daysAgo(20)]]));
+      await rebuilder.rebuild(id);
+      await db.updateTable("phenomenon").set((eb) => ({ revision: eb("revision", "+", 1), map_revision: eb("revision", "+", 1) })).where("id", "=", id).execute();
+      await calculator.recompute(id);
+
+      await requests.request(id, await load(id, [[1, await daysAgo(12)]]));
+      expect(await rebuilder.rebuild(id)).toBe("rebuilt");
+
+      // The first step counts the three reports at once, as nothing before it can be built on.
+      const step = startOfDay(await daysAgo(11), timeZone);
+      const first = (await snapshotsOf(id)).find((snapshot) => snapshot.computed_at.getTime() === step.getTime());
+      expect(first?.index_values[0]).toBe(3);
+    }, 60_000);
   });
 
   describe("while it runs", () => {
