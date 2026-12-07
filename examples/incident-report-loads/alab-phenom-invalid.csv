@@ -1,7 +1,0 @@
-regionId,occurredOn,description,severity,scale
-36,2026-12-02,A correct row,high,high
-99999,2026-12-02,A region that does not exist,high,high
-36,2026-12-31,A date in the future,high,high
-36,03/12/2026,A date in a local format,high,high
-36,2026-12-02,An option that does not exist,extreme,high
-36,2026-12-02,Scale is missing,high,
