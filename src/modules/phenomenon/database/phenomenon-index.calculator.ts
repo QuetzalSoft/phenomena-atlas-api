@@ -50,7 +50,7 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
         AND EXISTS (SELECT 1 FROM partition_version)
         AND (
           computation.phenomenon_id IS NULL
-          OR computation.phenomenon_revision <> phenomenon.revision
+          OR computation.phenomenon_revision <> phenomenon.map_revision
           OR computation.partition_version <> (SELECT max(number) FROM partition_version)
         )
       ORDER BY phenomenon.id
@@ -84,7 +84,8 @@ export class PhenomenonIndexCalculator implements PhenomenonIndexCalculatorPort 
       // that commits meanwhile queues another computation, which waits for this one.
       const phenomenon = await this.db
         .selectFrom("phenomenon")
-        .select(["status", "revision", "characteristics", "weighting_function", "index_half_life_minutes", "index_rest_value"])
+        // The map revision: a change to the formal complaint alone needs no computation (ADR 0030).
+        .select(["status", "map_revision as revision", "characteristics", "weighting_function", "index_half_life_minutes", "index_rest_value"])
         .where("id", "=", phenomenonId)
         .executeTakeFirst();
       if (phenomenon?.status !== "published") {

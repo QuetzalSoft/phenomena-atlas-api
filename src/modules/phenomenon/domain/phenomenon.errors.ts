@@ -181,6 +181,14 @@ export class InvalidNotificationFloorError extends PhenomenonDefinitionError {
   }
 }
 
+export class ComplaintContactWithoutWayError extends PhenomenonDefinitionError {
+  readonly code = "complaint_contact_without_way";
+
+  constructor(contact: number) {
+    super("A formal complaint contact needs at least one phone number or email address.", { path: `/formalComplaint/contacts/${contact}` });
+  }
+}
+
 export class PhenomenonNotFoundError extends Error {
   readonly code = "phenomenon_not_found";
 

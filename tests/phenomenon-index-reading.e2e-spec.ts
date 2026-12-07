@@ -2,6 +2,7 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import { type Kysely, sql } from "kysely";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Schemas } from "../src/libs/api/contract.js";
 import { createDatabase, type Database } from "../src/libs/db/database.js";
 import { TransactionManager } from "../src/libs/db/transaction-manager.js";
 import { PhenomenonIndexCalculator } from "../src/modules/phenomenon/database/phenomenon-index.calculator.js";
@@ -139,8 +140,8 @@ describe("reading a phenomenon's index", () => {
       await calculator.recompute(id);
 
       const { since, items } = await historyOf(id);
-      const { updated_at } = await db.selectFrom("phenomenon").select("updated_at").where("id", "=", id).executeTakeFirstOrThrow();
-      expect(since).toBe(updated_at.toISOString());
+      const { map_changed_at } = await db.selectFrom("phenomenon").select("map_changed_at").where("id", "=", id).executeTakeFirstOrThrow();
+      expect(since).toBe(map_changed_at.toISOString());
       expect(items).toHaveLength(2);
       expect(items[0]!.computedAt < items[1]!.computedAt).toBe(true);
 
@@ -168,13 +169,52 @@ describe("reading a phenomenon's index", () => {
       await calculator.recompute(id);
       const [before] = (await historyOf(id)).items;
 
-      await db.updateTable("phenomenon").set({ name: "Renamed", revision: 3, updated_at: sql<Date>`now()` }).where("id", "=", id).execute();
+      await db
+        .updateTable("phenomenon")
+        .set({ name: "Renamed", revision: 3, map_revision: 3, updated_at: sql<Date>`now()`, map_changed_at: sql<Date>`now()` })
+        .where("id", "=", id)
+        .execute();
       expect((await historyOf(id)).items).toEqual([]);
       const hidden = await http().get(`/phenomena/${id}/index/history/${before!.snapshotId}`).expect(404);
       expect(hidden.body).toMatchObject({ code: "index_snapshot_not_found" });
 
       await calculator.recompute(id);
       expect((await historyOf(id)).items).toHaveLength(1);
+    });
+
+    it("does not start over, nor recompute, when only the formal complaint changes through the API", async () => {
+      const id = await insertPhenomenon(db, count);
+      await calculator.recompute(id);
+      const before = await historyOf(id);
+      const phenomenon = (await http().get(`/phenomena/${id}`).expect(200)).body as Schemas["Phenomenon"];
+      const { name, description, characteristics, weightingFunction } = phenomenon;
+      const formalComplaint = { message: "Not a complaint.", contacts: [{ label: "SIAPATEL", phones: ["073"], emails: [] }] };
+
+      const changed = await http()
+        .put(`/phenomena/${id}`)
+        .auth(admin, { type: "bearer" })
+        .send({ baseRevision: phenomenon.revision, name, description, characteristics, weightingFunction, formalComplaint })
+        .expect(200);
+      const saved = changed.body as Schemas["Phenomenon"];
+      expect(saved).toMatchObject({ revision: phenomenon.revision + 1, formalComplaint });
+      expect(saved.updatedAt > phenomenon.updatedAt).toBe(true);
+      expect(await historyOf(id)).toEqual(before);
+      const index = (await http().get(`/phenomena/${id}/index`).expect(200)).body as { phenomenonRevision: number };
+      expect(index.phenomenonRevision).toBe(phenomenon.revision);
+      expect(await calculator.findOutdated()).not.toContain(id);
+
+      // Any other change still starts over, with a computation of its own.
+      await http()
+        .put(`/phenomena/${id}`)
+        .auth(admin, { type: "bearer" })
+        .send({ baseRevision: phenomenon.revision + 1, name: "Renamed", description, characteristics, weightingFunction })
+        .expect(200);
+      expect(await calculator.findOutdated()).toContain(id);
+      await calculator.recompute(id);
+      const after = await historyOf(id);
+      expect(after.since > before.since).toBe(true);
+      expect(after.items).toHaveLength(1);
+      expect(after.items[0]!.snapshotId).not.toBe(before.items[0]!.snapshotId);
     });
 
     it("answers index_snapshot_not_found for a snapshot of another phenomenon or one that does not exist", async () => {

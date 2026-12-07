@@ -258,7 +258,8 @@ export class PhenomenonIndexRebuilder {
   private async readDefinition(phenomenonId: number): Promise<Definition | undefined> {
     const phenomenon = await this.db
       .selectFrom("phenomenon")
-      .select(["status", "revision", "characteristics", "weighting_function", "index_half_life_minutes", "index_rest_value", "refresh_interval_minutes"])
+      // The map revision: a change to the formal complaint alone does not change the map (ADR 0030).
+      .select(["status", "map_revision as revision", "characteristics", "weighting_function", "index_half_life_minutes", "index_rest_value", "refresh_interval_minutes"])
       .where("id", "=", phenomenonId)
       .executeTakeFirst();
     const { version } = await this.db

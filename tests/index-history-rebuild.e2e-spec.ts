@@ -205,7 +205,7 @@ describe("rebuilding the index history after a bulk load", () => {
       const replay = (rebuilder as unknown as { replay: (...args: unknown[]) => Promise<unknown> }).replay.bind(rebuilder);
       const spy = vi.spyOn(rebuilder as unknown as { replay: (...args: unknown[]) => Promise<unknown> }, "replay").mockImplementationOnce(async (...args) => {
         const result = await replay(...args);
-        await db.updateTable("phenomenon").set({ revision: 3 }).where("id", "=", id).execute();
+        await db.updateTable("phenomenon").set({ revision: 3, map_revision: 3 }).where("id", "=", id).execute();
         return result;
       });
 
@@ -218,6 +218,24 @@ describe("rebuilding the index history after a bulk load", () => {
 
       // The next job rebuilds over the new revision.
       expect(await rebuilder.rebuild(id)).toBe("rebuilt");
+      expect((await snapshotsOf(id)).every((snapshot) => snapshot.rebuilt)).toBe(true);
+    }, 60_000);
+
+    it("goes on when only the formal complaint changes meanwhile, since the map is the same", async () => {
+      const id = await computed();
+      await requests.request(id, await load(id, [[1, await daysAgo(3)]]));
+      queued.length = 0;
+      const replay = (rebuilder as unknown as { replay: (...args: unknown[]) => Promise<unknown> }).replay.bind(rebuilder);
+      const spy = vi.spyOn(rebuilder as unknown as { replay: (...args: unknown[]) => Promise<unknown> }, "replay").mockImplementationOnce(async (...args) => {
+        const result = await replay(...args);
+        await db.updateTable("phenomenon").set({ revision: 3 }).where("id", "=", id).execute();
+        return result;
+      });
+
+      expect(await rebuilder.rebuild(id)).toBe("rebuilt");
+      spy.mockRestore();
+
+      expect(queued).toEqual([]);
       expect((await snapshotsOf(id)).every((snapshot) => snapshot.rebuilt)).toBe(true);
     }, 60_000);
 

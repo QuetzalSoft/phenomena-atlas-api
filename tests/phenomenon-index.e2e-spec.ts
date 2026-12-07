@@ -290,7 +290,7 @@ describe("computing a phenomenon's index", () => {
     ) =>
       db
         .updateTable("phenomenon")
-        .set((eb) => ({ ...set, revision: eb("revision", "+", 1) }))
+        .set((eb) => ({ ...set, revision: eb("revision", "+", 1), map_revision: eb("revision", "+", 1) }))
         .where("id", "=", id)
         .execute();
     /**
@@ -620,7 +620,7 @@ describe("the index history", () => {
     await fileReports(db, author, id, [[1, {}]]);
     await elapse(db, id, 60);
     await calculator.recompute(id);
-    await db.updateTable("phenomenon").set({ name: "Renamed", revision: 3 }).where("id", "=", id).execute();
+    await db.updateTable("phenomenon").set({ name: "Renamed", revision: 3, map_revision: 3 }).where("id", "=", id).execute();
     expect(await calculator.recompute(id)).toBe("recorded");
 
     // Rounded: the second one measures the time since the first to the microsecond.

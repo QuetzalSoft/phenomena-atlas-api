@@ -1,6 +1,7 @@
 import { err, ok, type Result } from "neverthrow";
 import { type Characteristic, checkCharacteristics } from "./characteristic.js";
 import {
+  ComplaintContactWithoutWayError,
   IncompleteWeightingFunctionError,
   InvalidIndexColorStopsError,
   InvalidNotificationFloorError,
@@ -71,10 +72,31 @@ export interface IndexSettings {
  */
 export type IndexSettingsChange = Partial<IndexSettings>;
 
+/** An institution or service where a formal complaint can be made, with at least one phone or email. */
+export interface ComplaintContact {
+  label: string;
+  phones: string[];
+  emails: string[];
+}
+
+/**
+ * What a person filing a report is told about making a formal complaint. Both parts may be
+ * empty. It does not change the map. ADR 0030 in the system repository; lengths and formats
+ * are checked by the contract.
+ */
+export interface FormalComplaint {
+  message: string;
+  contacts: ComplaintContact[];
+}
+
+/** A new phenomenon's formal complaint: no message and no contacts. */
+export const emptyFormalComplaint = (): FormalComplaint => ({ message: "", contacts: [] });
+
 /** A checked new phenomenon, ready to store. */
 export interface NewPhenomenon extends PhenomenonDefinition, IndexSettings {
   /** The category's id, or null for none, which only a draft may have. ADR 0020 in the system repository. */
   categoryId: number | null;
+  formalComplaint: FormalComplaint;
 }
 
 export interface PhenomenonProps extends PhenomenonDefinition, IndexSettings {
@@ -87,6 +109,12 @@ export interface PhenomenonProps extends PhenomenonDefinition, IndexSettings {
    * That the category exists is checked by the service and the database, not here.
    */
   categoryId: number | null;
+  formalComplaint: FormalComplaint;
+  /**
+   * The revision of the last change that can change the map: any change but one to the
+   * formal complaint alone. The index is computed from it, and its history follows it.
+   */
+  mapRevision: number;
 }
 
 /** The status changes allowed, by current status. Nothing goes back to draft. */
@@ -116,6 +144,7 @@ export class Phenomenon {
       indexColorStops: null,
       notifications: null,
       categoryId,
+      formalComplaint: emptyFormalComplaint(),
     }));
   }
 
@@ -135,22 +164,29 @@ export class Phenomenon {
     return this.props.refreshIntervalMinutes;
   }
 
+  /** Whether the last change can change the map, so that the index must be recomputed. */
+  get mapChanged(): boolean {
+    return this.props.mapRevision === this.props.revision;
+  }
+
   toProps(): PhenomenonProps {
     return { ...this.props };
   }
 
   /**
    * Replaces the definition as a whole, if it was made against the latest revision. The index
-   * settings and the category are the exceptions: when undefined, the current one is kept, so
-   * a client that does not know about them cannot reset them. A null category or null color
-   * stops leave the phenomenon without them, which only a draft may be. Null notifications turn
-   * them off.
+   * settings, the category and the formal complaint are the exceptions: when undefined, the
+   * current one is kept, so a client that does not know about them cannot reset them. A null
+   * category or null color stops leave the phenomenon without them, which only a draft may be.
+   * Null notifications turn them off. A change to nothing but the formal complaint leaves the
+   * map revision where it was.
    */
   redefine(
     definition: PhenomenonDefinition,
     baseRevision: number,
     settings: IndexSettingsChange = {},
     categoryId?: number | null,
+    formalComplaint?: FormalComplaint,
   ): Result<void, PhenomenonDefinitionError | PhenomenonRevisionConflictError> {
     if (baseRevision !== this.props.revision) {
       return err(new PhenomenonRevisionConflictError());
@@ -176,18 +212,26 @@ export class Phenomenon {
     if (fits.isErr()) {
       return err(fits.error);
     }
-    this.props = {
-      ...this.props,
+    const contact = formalComplaint?.contacts.findIndex((candidate) => candidate.phones.length + candidate.emails.length === 0) ?? -1;
+    if (contact !== -1) {
+      return err(new ComplaintContactWithoutWayError(contact));
+    }
+    const previous = this.props;
+    const revision = previous.revision + 1;
+    const next: PhenomenonProps = {
+      ...previous,
       ...definition,
       refreshIntervalMinutes: interval,
       // Null is a value here: it stops smoothing.
-      indexSmoothing: settings.indexSmoothing === undefined ? this.props.indexSmoothing : settings.indexSmoothing && { ...settings.indexSmoothing },
+      indexSmoothing: settings.indexSmoothing === undefined ? previous.indexSmoothing : settings.indexSmoothing && { ...settings.indexSmoothing },
       indexColorStops: stops === null ? null : [...stops],
       // Null is a value here too: it turns notifications off.
       notifications: notifications && { ...notifications },
       categoryId: category,
-      revision: this.props.revision + 1,
+      formalComplaint: formalComplaint === undefined ? previous.formalComplaint : copyFormalComplaint(formalComplaint),
+      revision,
     };
+    this.props = { ...next, mapRevision: sameMap(previous, next) ? previous.mapRevision : revision };
     return ok(undefined);
   }
 
@@ -223,7 +267,7 @@ export class Phenomenon {
     if (status === "published" && this.props.indexColorStops === null) {
       return err(new PhenomenonWithoutIndexColorStopsError());
     }
-    this.props = { ...this.props, status, revision: this.props.revision + 1 };
+    this.props = { ...this.props, status, revision: this.props.revision + 1, mapRevision: this.props.revision + 1 };
     return ok(undefined);
   }
 
@@ -231,6 +275,33 @@ export class Phenomenon {
   checkDeletable(): Result<void, PhenomenonNotDraftError> {
     return this.props.status === "draft" ? ok(undefined) : err(new PhenomenonNotDraftError());
   }
+}
+
+function copyFormalComplaint({ message, contacts }: FormalComplaint): FormalComplaint {
+  return { message, contacts: contacts.map(({ label, phones, emails }) => ({ label, phones: [...phones], emails: [...emails] })) };
+}
+
+/** Whether two states of a phenomenon paint the same map: they differ at most in the formal complaint. */
+function sameMap(a: PhenomenonProps, b: PhenomenonProps): boolean {
+  const mapOf = (props: PhenomenonProps): Partial<PhenomenonProps> => ({ ...props, formalComplaint: undefined, revision: undefined, mapRevision: undefined });
+  return sameValue(mapOf(a), mapOf(b));
+}
+
+/** Deep equality of JSON-like values, ignoring the order of object keys. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) {
+    return false;
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, i) => sameValue(item, b[i]));
+  }
+  const keysOf = (value: object) => Object.keys(value).filter((key) => (value as Record<string, unknown>)[key] !== undefined);
+  const keysA = keysOf(a);
+  const keysB = keysOf(b);
+  return keysA.length === keysB.length && keysA.every((key) => sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
 }
 
 /** Whether each stop is greater than the one before, or each is smaller. */
