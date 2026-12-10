@@ -72,6 +72,8 @@ bun run build && bun run start
 bun run typecheck
 bun run lint
 bun run test         # specs against PostGIS, Keycloak and Mailpit from Testcontainers, response validation on
+bun run test:coverage  # the same, failing under the coverage thresholds in vitest.config.ts (CI runs this)
+bun run test:contract-fuzz  # Schemathesis against the running API and the pinned contract; needs uv
 ```
 
 Keycloak's realm comes from `keycloak/phenomena-atlas-realm.json`, imported when the
@@ -128,7 +130,7 @@ from `develop` or `hotfix/*`. Organisation admins can bypass all of it, includin
 pushing straight to `main`; that is an escape hatch, not a route.
 
 Both branches also require the `test` check (`.github/workflows/test.yml`): typecheck,
-lint, build and the full suite, PostGIS, Keycloak and Mailpit included. It runs on every pull
+lint, build and the full suite with coverage, PostGIS, Keycloak and Mailpit included. It runs on every pull
 request with no paths filter, because a required check that never reports blocks the
 merge. Installing needs the contract package, which is private: this repository has read
 access to it under the package's "Manage Actions access" settings, and losing that access

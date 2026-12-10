@@ -1,5 +1,5 @@
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException, Logger } from "@nestjs/common";
-import type { Response } from "express";
+import type { Request, Response } from "express";
 // The package does not export its base error class from the root.
 import { HttpError as ValidatorHttpError } from "express-openapi-validator/dist/framework/types.js";
 import type { Schemas } from "./contract.js";
@@ -29,6 +29,14 @@ export class ContractErrorFilter implements ExceptionFilter {
     // The body parser refuses a body over its limit. Only a CSV file has a limit this low.
     if (isTooLargeBody(exception)) {
       this.send(response, 400, "The file is too large.", undefined, "file_too_large");
+      return;
+    }
+
+    // A request with no body at all, where the operation needs one, is a bad request: its
+    // media type is not unsupported, it is missing. Every operation with a body documents a 400.
+    const request = host.switchToHttp().getRequest<Request | undefined>();
+    if (exception instanceof ValidatorHttpError && exception.status === 415 && request && !request.headers["content-type"]) {
+      this.send(response, 400, "The request needs a body.");
       return;
     }
 
