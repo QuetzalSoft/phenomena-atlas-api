@@ -67,3 +67,38 @@ jobs:
           name: coverage
           path: coverage/
           retention-days: 30
+
+  # Schemathesis generates requests from the pinned contract, valid and invalid, and checks every
+  # answer against it (tests/contract-fuzz). A job of its own so it runs beside the suite; it is
+  # not a required check yet.
+  contract-fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install dependencies
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bun install --frozen-lockfile
+
+      - name: Fuzz the API against its contract
+        run: bun run test:contract-fuzz
+
+      - name: Upload the Schemathesis report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: schemathesis-report
+          path: schemathesis-report/
+          retention-days: 30

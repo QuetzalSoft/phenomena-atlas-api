@@ -11,6 +11,7 @@ import { maxFileBytes } from "./modules/incident-report/domain/incident-report-c
 import { AccessTokenVerifier } from "./libs/auth/access-token-verifier.js";
 import { bearerAuth } from "./libs/auth/bearer-auth.js";
 import { ContractErrorFilter } from "./libs/api/contract-error.filter.js";
+import { rejectNulCharacters } from "./libs/api/reject-nul-characters.js";
 
 /** Builds the application. Shared by main.ts and the end-to-end tests so both run the same stack. */
 export async function createApp(config: AppConfig): Promise<NestExpressApplication> {
@@ -27,6 +28,7 @@ export async function createApp(config: AppConfig): Promise<NestExpressApplicati
   // A bulk load of incident reports is a CSV file. The limit is twice the file limit so that a
   // file just over it is refused by the load with its own code, not by the parser.
   app.use(express.text({ type: "text/csv", limit: maxFileBytes * 2 }));
+  app.use(rejectNulCharacters);
   app.use(
     OpenApiValidator.middleware({
       apiSpec: contractSpecPath,

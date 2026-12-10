@@ -202,7 +202,10 @@ describe("bulk load of incident reports", () => {
     expect(response.headers["content-type"]).toMatch(/^text\/csv/);
     expect(response.text).toBe("regionId,occurredOn,description,victims,severity,weapon\r\n");
     await http().get(`/phenomena/${published.id}/incident-report-loads/template`).auth(user, { type: "bearer" }).expect(403);
-    await http().get("/phenomena/999999/incident-report-loads/template").auth(analyst, { type: "bearer" }).expect(404);
+    const missing = await http().get("/phenomena/999999/incident-report-loads/template").auth(analyst, { type: "bearer" }).expect(404);
+    // The refusal is the contract's JSON Error, not CSV.
+    expect(missing.headers["content-type"]).toMatch(/^application\/json/);
+    expect(missing.body).toMatchObject({ code: "phenomenon_not_found" });
   });
 
   it("lists the regions of the current partition, without sign-in", async () => {

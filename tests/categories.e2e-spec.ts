@@ -42,6 +42,24 @@ describe("categories", () => {
     http().post("/categories").auth(admin, { type: "bearer" }).send({ name, description });
   const created = async (name: string): Promise<Category> => (await create(name).expect(201)).body as Category;
 
+  // Found by the contract fuzzing (tests/contract-fuzz): both used to answer outside the contract.
+  describe("a malformed request", () => {
+    it("without a body is a bad request; with a body of another type, an unsupported one", async () => {
+      expect((await http().post("/categories").auth(admin, { type: "bearer" }).expect(400)).body).toEqual({
+        code: "invalid_request",
+        message: "The request needs a body.",
+      });
+      await http().post("/categories").auth(admin, { type: "bearer" }).set("Content-Type", "text/plain").send("Water").expect(415);
+    });
+
+    it("with the NUL character in its text is refused, not failed in the database", async () => {
+      const response = await create("Water", "Clean\u0000water").expect(400);
+      expect(response.body).toMatchObject({ code: "invalid_request" });
+      await create("Wat\u0000er").expect(400);
+      await http().get("/categories?x=%00").expect((answer) => expect(answer.status).toBeLessThan(500));
+    });
+  });
+
   // With color stops, so that only the category decides whether it can be published.
   const createPhenomenon = async (categoryId?: number): Promise<Phenomenon> =>
     giveColorStops(

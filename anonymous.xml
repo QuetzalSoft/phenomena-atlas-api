@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites errors="0" failures="0" skipped="0" tests="39" time="61.408208">
+  <testsuite name="schemathesis" hostname="ALab-Mac.local" errors="0" failures="0" skipped="0" tests="39" time="61.408208">
+    <testcase name="POST /categories" time="3.760549" />
+    <testcase name="POST /subscriptions/unsubscribe" time="4.619949" />
+    <testcase name="PUT /accounts/me/profile" time="2.795409" />
+    <testcase name="PUT /accounts/me/locale" time="5.125913" />
+    <testcase name="GET /accounts" time="2.125395" />
+    <testcase name="GET /accounts/me/subscriptions" time="0.821074" />
+    <testcase name="GET /categories" time="0.034391" />
+    <testcase name="GET /health" time="0.045103" />
+    <testcase name="GET /municipalities" time="0.106758" />
+    <testcase name="GET /phenomena" time="1.096719" />
+    <testcase name="GET /region-partition" time="0.046043" />
+    <testcase name="GET /region-partition/reference" time="0.047332" />
+    <testcase name="GET /region-partition/versions" time="1.010420" />
+    <testcase name="GET /region-partition/versions/{number}" time="0.734146" />
+    <testcase name="GET /accounts/me" time="1.188639" />
+    <testcase name="POST /region-partition/versions" time="6.154613" />
+    <testcase name="PUT /categories/{categoryId}" time="0.802397" />
+    <testcase name="PUT /accounts/{accountId}/profile" time="0.810611" />
+    <testcase name="DELETE /categories/{categoryId}" time="1.250750" />
+    <testcase name="PUT /accounts/{accountId}/role" time="1.458652" />
+    <testcase name="POST /phenomena" time="2.325611" />
+    <testcase name="POST /phenomena/{phenomenonId}/incident-reports" time="2.547986" />
+    <testcase name="PUT /accounts/me/subscriptions/{phenomenonId}" time="2.484079" />
+    <testcase name="PUT /phenomena/{phenomenonId}/status" time="1.471866" />
+    <testcase name="GET /accounts/me/incident-reports" time="1.416324" />
+    <testcase name="GET /accounts/me/notifications" time="1.413916" />
+    <testcase name="GET /phenomena/{phenomenonId}" time="0.869663" />
+    <testcase name="GET /phenomena/{phenomenonId}/incident-report-loads/template" time="0.785852" />
+    <testcase name="GET /phenomena/{phenomenonId}/incident-reports" time="1.036566" />
+    <testcase name="GET /phenomena/{phenomenonId}/index" time="0.775847" />
+    <testcase name="GET /phenomena/{phenomenonId}/index/history" time="0.893706" />
+    <testcase name="GET /phenomena/{phenomenonId}/index/history-rebuild" time="0.803824" />
+    <testcase name="GET /phenomena/{phenomenonId}/index/history/{snapshotId}" time="0.754174" />
+    <testcase name="DELETE /accounts/me/subscriptions/{phenomenonId}" time="0.683749" />
+    <testcase name="DELETE /incident-reports/{incidentReportId}" time="0.676906" />
+    <testcase name="DELETE /phenomena/{phenomenonId}" time="0.398552" />
+    <testcase name="POST /phenomena/{phenomenonId}/incident-report-loads" time="2.042035" />
+    <testcase name="PUT /phenomena/{phenomenonId}" time="4.077585" />
+    <testcase name="Stateful tests" time="1.915104" />
+  </testsuite>
+</testsuites>

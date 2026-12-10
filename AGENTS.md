@@ -73,6 +73,7 @@ bun run typecheck
 bun run lint
 bun run test         # specs against PostGIS, Keycloak and Mailpit from Testcontainers, response validation on
 bun run test:coverage  # the same, failing under the coverage thresholds in vitest.config.ts (CI runs this)
+bun run test:contract-fuzz  # Schemathesis against the running API and the pinned contract; needs uv
 ```
 
 Keycloak's realm comes from `keycloak/phenomena-atlas-realm.json`, imported when the

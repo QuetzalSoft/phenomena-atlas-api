@@ -1,11 +1,11 @@
 import { type ArgumentsHost, BadRequestException, HttpException, Logger } from "@nestjs/common";
-import { MethodNotAllowed, NotFound, Unauthorized } from "express-openapi-validator/dist/framework/types.js";
+import { MethodNotAllowed, NotFound, Unauthorized, UnsupportedMediaType } from "express-openapi-validator/dist/framework/types.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContractErrorFilter } from "./contract-error.filter.js";
 import { ContractHttpException } from "./contract-http.exception.js";
 
 /** Runs the filter on one exception and returns what it answered. */
-function answer(exception: unknown) {
+function answer(exception: unknown, request: { headers: Record<string, string> } = { headers: { "content-type": "application/json" } }) {
   const sent: { status?: number; body?: unknown; headers: Record<string, string> } = { headers: {} };
   const response = {
     setHeader: (name: string, value: string) => {
@@ -16,7 +16,7 @@ function answer(exception: unknown) {
       return { json: (body: unknown) => (sent.body = body) };
     },
   };
-  const host = { switchToHttp: () => ({ getResponse: () => response }) } as unknown as ArgumentsHost;
+  const host = { switchToHttp: () => ({ getResponse: () => response, getRequest: () => request }) } as unknown as ArgumentsHost;
   new ContractErrorFilter().catch(exception, host);
   return sent;
 }
@@ -47,6 +47,16 @@ describe("ContractErrorFilter", () => {
     const sent = answer(new NotFound({ path: "/nowhere", message: "not found" }));
     expect(sent.status).toBe(404);
     expect(sent.body).toMatchObject({ code: "not_found", message: "not found", details: { errors: expect.any(Array) as unknown } });
+  });
+
+  it("answers a missing body as a bad request, and a body of another type as unsupported", () => {
+    const unsupported = new UnsupportedMediaType({ path: "/categories", message: "unsupported media type undefined" });
+    expect(answer(unsupported, { headers: {} })).toEqual({
+      status: 400,
+      body: { code: "invalid_request", message: "The request needs a body." },
+      headers: {},
+    });
+    expect(answer(unsupported, { headers: { "content-type": "text/plain" } }).status).toBe(415);
   });
 
   it("names the allowed methods of a 405 and the scheme of a 401", () => {
