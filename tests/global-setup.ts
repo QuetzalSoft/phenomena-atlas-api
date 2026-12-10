@@ -88,7 +88,9 @@ async function startKeycloak(network: StartedNetwork): Promise<StartedTestContai
     ])
     .withExposedPorts(8080)
     .withWaitStrategy(Wait.forHttp(`/realms/${realm}`, 8080).forStatusCode(200))
-    .withStartupTimeout(120_000)
+    // Keycloak builds itself on every start-dev. Alone that takes about 95 seconds on an 8 core
+    // laptop, longer while the emulated PostGIS starts and migrates beside it.
+    .withStartupTimeout(300_000)
     .start();
 }
 

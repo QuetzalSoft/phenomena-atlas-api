@@ -85,18 +85,27 @@ describe("index alerts", { timeout: 60_000 }, () => {
   const delivererWith = (sender: MailSender, overrides: Partial<NotificationJobOptions> = {}) =>
     new NotificationDeliverer(transactions, sender, testUnsubscribeTokenSecret, { ...options, ...overrides });
 
-  /** A published phenomenon with notification settings, by its id. Stops increase unless given. */
+  /** A published phenomenon with notification settings, by its id. Stops increase unless given; refreshed hourly. */
   const phenomenon = async ({
     weighting = count,
     stops = [0, 10],
     threshold = 2,
     windowMinutes = 60,
+    refreshIntervalMinutes = 60,
     floorStop = null,
-  }: { weighting?: WeightingExpression; stops?: number[]; threshold?: number | null; windowMinutes?: number; floorStop?: number | null } = {}) => {
+  }: {
+    weighting?: WeightingExpression;
+    stops?: number[];
+    threshold?: number | null;
+    windowMinutes?: number;
+    refreshIntervalMinutes?: number;
+    floorStop?: number | null;
+  } = {}) => {
     const id = await insertPhenomenon(db, weighting);
     await db
       .updateTable("phenomenon")
       .set({
+        refresh_interval_minutes: refreshIntervalMinutes,
         index_color_stops: stops,
         notification_threshold: threshold,
         notification_window_minutes: threshold === null ? null : windowMinutes,
@@ -137,6 +146,14 @@ describe("index alerts", { timeout: 60_000 }, () => {
 
   const stateOf = (phenomenonId: number) =>
     db.selectFrom("region_alert_state").selectAll().where("phenomenon_id", "=", phenomenonId).orderBy("region_id").execute();
+
+  /** Moves the phenomenon's snapshots so far into the past, as if computed that long ago. */
+  const computedEarlier = (phenomenonId: number, interval: string) =>
+    db
+      .updateTable("phenomenon_index_snapshot")
+      .set({ computed_at: sql<Date>`computed_at - ${interval}::interval` })
+      .where("phenomenon_id", "=", phenomenonId)
+      .execute();
 
   /** Moves the regions' notified times that far into the past, as if a window went by since. */
   const notifiedEarlier = (phenomenonId: number, minutes: number) =>
@@ -246,16 +263,34 @@ describe("index alerts", { timeout: 60_000 }, () => {
       expect(await alertsOf(await computeAndCheck(id))).toEqual([{ region_id: 1, previous_value: 0, new_value: 3 }]);
     });
 
-    it("compares only snapshots within the window", async () => {
+    it("compares nothing older than the window and one refresh interval", async () => {
       const id = await phenomenon();
       await computeAndCheck(id);
-      await db
-        .updateTable("phenomenon_index_snapshot")
-        .set({ computed_at: sql<Date>`computed_at - interval '61 minutes'` })
-        .where("phenomenon_id", "=", id)
-        .execute();
+      await computedEarlier(id, "121 minutes");
       await report(id, { 1: 3 });
       expect(await alertsOf(await computeAndCheck(id))).toEqual([]);
+    });
+
+    it("compares the previous computation when it finished just over a window before (ADR 0034)", async () => {
+      // A computation never finishes exactly on schedule: two of them every 5 minutes can be
+      // a few hundred milliseconds more than a 5 minute window apart.
+      const id = await phenomenon({ windowMinutes: 5, refreshIntervalMinutes: 5 });
+      await computeAndCheck(id);
+      await computedEarlier(id, "5 minutes 180 milliseconds");
+      await report(id, { 1: 3 });
+      expect(await alertsOf(await computeAndCheck(id))).toEqual([{ region_id: 1, previous_value: 0, new_value: 3 }]);
+    });
+
+    it("reaches beyond the window only for the last computation before the new one", async () => {
+      const id = await phenomenon();
+      await computeAndCheck(id);
+      await computedEarlier(id, "10 minutes");
+      await report(id, { 1: 1 });
+      await computeAndCheck(id);
+      // Both outside the window, both within one refresh interval more: Centro was 0, then 1.
+      await computedEarlier(id, "80 minutes");
+      await report(id, { 1: 2 });
+      expect(await alertsOf(await computeAndCheck(id))).toEqual([{ region_id: 1, previous_value: 1, new_value: 3 }]);
     });
 
     it("does not compare a computation with one made under another weighting function", async () => {
