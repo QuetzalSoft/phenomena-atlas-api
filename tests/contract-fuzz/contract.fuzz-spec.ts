@@ -116,10 +116,10 @@ describe("the API against its contract", () => {
   ];
 
   it("answers every generated request as an admin as the contract says", async () => {
-    expect(await runSchemathesis([...common(), "--header", `Authorization: Bearer ${admin}`, "--report-junit-path", "admin.xml"])).toBe(0);
+    expect(await runSchemathesis([...common(), "--header", `Authorization: Bearer ${admin}`, "--report-junit-path", "schemathesis-report/admin.xml"])).toBe(0);
   });
 
   it("answers every generated request without a token as the contract says", async () => {
-    expect(await runSchemathesis([...common(), "--report-junit-path", "anonymous.xml"])).toBe(0);
+    expect(await runSchemathesis([...common(), "--report-junit-path", "schemathesis-report/anonymous.xml"])).toBe(0);
   });
 });

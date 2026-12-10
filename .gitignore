@@ -6,4 +6,6 @@ coverage/
 .env
 *.tsbuildinfo
 .cache/
+# Schemathesis's reports and the cache of failures it found, which `st replay` reads
 schemathesis-report/
+.schemathesis/

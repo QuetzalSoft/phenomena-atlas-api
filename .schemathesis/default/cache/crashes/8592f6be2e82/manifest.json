@@ -1,8 +1,0 @@
-{
-  "format_version": 1,
-  "schemathesis_version": "4.34.2",
-  "schema_location": "../../../../../node_modules/.bun/@quetzalsoft+phenomena-atlas-contract@0.1.0-dev.20/node_modules/@quetzalsoft/phenomena-atlas-contract/generated/openapi.yaml",
-  "base_url": "http://127.0.0.1:60105",
-  "created_at": "2026-12-10T05:45:55.858730+00:00",
-  "tls_verify": true
-}
