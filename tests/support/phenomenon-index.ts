@@ -149,13 +149,15 @@ export function computationOf(db: Kysely<Database>, phenomenonId: number) {
 }
 
 /**
- * Moves the phenomenon's last computation `minutes` into the past, as if that much time went
- * by before the next one. A smoothed index keeps half of its previous values per half-life.
+ * Puts the phenomenon's last computation `minutes` before the database's clock now, as if
+ * exactly that much time went by before the next one. A smoothed index keeps half of its
+ * previous values per half-life. Measured from now rather than from when it was computed, so
+ * the real time the test took since then, which grows when the machine is busy, is not added.
  */
 export async function elapse(db: Kysely<Database>, phenomenonId: number, minutes: number): Promise<void> {
   await db
     .updateTable("phenomenon_index_computation")
-    .set({ computed_at: sql<Date>`computed_at - make_interval(mins => ${minutes})` })
+    .set({ computed_at: sql<Date>`clock_timestamp() - make_interval(mins => ${minutes})` })
     .where("phenomenon_id", "=", phenomenonId)
     .execute();
 }
