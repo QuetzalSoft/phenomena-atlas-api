@@ -58,7 +58,7 @@ export class IndexAlertDetector {
 
       const phenomenon = await this.db
         .selectFrom("phenomenon")
-        .select(["status", "index_color_stops", "notification_threshold", "notification_window_minutes", "notification_floor_stop"])
+        .select(["status", "index_color_stops", "refresh_interval_minutes", "notification_threshold", "notification_window_minutes", "notification_floor_stop"])
         .where("id", "=", snapshot.phenomenon_id)
         .executeTakeFirstOrThrow();
       const stops = phenomenon.index_color_stops;
@@ -80,7 +80,7 @@ export class IndexAlertDetector {
         ...(phenomenon.notification_floor_stop !== null && { floorStop: phenomenon.notification_floor_stop }),
       };
 
-      const readings = await this.readings(snapshotId, { ...snapshot, weighting_key: weightingKey }, settings.windowMinutes);
+      const readings = await this.readings(snapshotId, { ...snapshot, weighting_key: weightingKey }, settings.windowMinutes, phenomenon.refresh_interval_minutes);
       const alerts = detectAlerts(readings, { settings, stops, computedAt: snapshot.computed_at });
       if (alerts.length === 0) {
         return { alerts: 0 };
@@ -117,14 +117,20 @@ export class IndexAlertDetector {
   }
 
   /**
-   * Each region with an index in the snapshot that also had one in a comparable snapshot within
-   * the window before it, with the lowest and highest of those, and its state when that was
-   * recorded under the same partition version and weighting key.
+   * Each region with an index in the snapshot that also had one in its baseline, with the lowest
+   * and highest of those, and its state when that was recorded under the same partition version
+   * and weighting key.
+   *
+   * The baseline is the comparable snapshots within the window before it, plus the last one
+   * before it when that is at most one refresh interval older than the window (ADR 0034): a
+   * computation never finishes exactly on schedule, so with a window equal to the interval the
+   * previous one is often a fraction of a second outside it.
    */
   private async readings(
     snapshotId: number,
     snapshot: { phenomenon_id: number; computed_at: Date; partition_version: number; weighting_key: string },
     windowMinutes: number,
+    refreshIntervalMinutes: number,
   ): Promise<RegionReading[]> {
     const { rows } = await sql<{
       region_id: number;
@@ -139,16 +145,27 @@ export class IndexAlertDetector {
         FROM phenomenon_index_snapshot AS s, unnest(s.region_ids, s.index_values) AS u(region_id, value)
         WHERE s.id = ${snapshotId} AND u.value IS NOT NULL
       ),
-      baseline AS (
-        SELECT u.region_id, min(u.value) AS lowest, max(u.value) AS highest
-        FROM phenomenon_index_snapshot AS s, unnest(s.region_ids, s.index_values) AS u(region_id, value)
+      comparable AS (
+        SELECT s.id, s.computed_at
+        FROM phenomenon_index_snapshot AS s
         WHERE s.phenomenon_id = ${snapshot.phenomenon_id}
           AND s.id <> ${snapshotId}
           AND s.partition_version = ${snapshot.partition_version}
           AND s.weighting_key = ${snapshot.weighting_key}
-          AND s.computed_at >= ${snapshot.computed_at}::timestamptz - make_interval(mins => ${windowMinutes})
+          AND s.computed_at >= ${snapshot.computed_at}::timestamptz - make_interval(mins => ${windowMinutes + refreshIntervalMinutes})
           AND s.computed_at < ${snapshot.computed_at}::timestamptz
-          AND u.value IS NOT NULL
+      ),
+      baseline_snapshot AS (
+        SELECT id FROM comparable WHERE computed_at >= ${snapshot.computed_at}::timestamptz - make_interval(mins => ${windowMinutes})
+        UNION
+        (SELECT id FROM comparable ORDER BY computed_at DESC, id DESC LIMIT 1)
+      ),
+      baseline AS (
+        SELECT u.region_id, min(u.value) AS lowest, max(u.value) AS highest
+        FROM phenomenon_index_snapshot AS s
+        JOIN baseline_snapshot USING (id),
+        unnest(s.region_ids, s.index_values) AS u(region_id, value)
+        WHERE u.value IS NOT NULL
         GROUP BY u.region_id
       )
       SELECT fresh.region_id, fresh.value AS new_value, baseline.lowest, baseline.highest, state.notified_value, state.notified_at
